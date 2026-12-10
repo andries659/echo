@@ -1,0 +1,45 @@
+[package]
+name = "echo-server"
+description = "ECHO backend: REST API, WebSocket gateway, persistence."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "echo-server"
+path = "src/main.rs"
+
+[dependencies]
+echo-shared = { workspace = true }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+axum = { workspace = true }
+tower = { workspace = true }
+tower-http = { workspace = true }
+sqlx = { workspace = true }
+dotenvy = "0.15"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+argon2 = { workspace = true }
+jsonwebtoken = { workspace = true }
+sha2 = { workspace = true }
+base64 = { workspace = true }
+hmac = "0.12"
+sha1 = "0.10"
+# Link previews: fetching pages (see embeds.rs), parsing links and entities.
+reqwest = { workspace = true }
+url = "2"
+html-escape = "0.2"
+# Profile images: decoded, cropped and re-encoded so only clean pixels are stored.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls-tls", "hostname"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio-tungstenite = "0.29"
+http-body-util = "0.1"
+bytes = "1"

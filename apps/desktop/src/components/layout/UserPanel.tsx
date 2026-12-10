@@ -1,0 +1,91 @@
+import { Headphones, HeadphoneOff, Mic, MicOff, Settings } from "lucide-react";
+import { useRef, useState } from "react";
+import { displayName, useMe } from "../../stores/auth";
+import { useLive } from "../../stores/live";
+import { PRESENCE_LABEL, usePresence } from "../../stores/presence";
+import { setSelfDeafen, setSelfMute } from "../../lib/voice/engine";
+import { useUi } from "../../stores/ui";
+import { useVoice } from "../../stores/voice";
+import { useVoiceStates } from "../../stores/voiceStates";
+import { IconButton } from "../ui/IconButton";
+import { PresenceAvatar } from "../presence/StatusIcon";
+import { StatusMenu } from "../presence/StatusMenu";
+
+/**
+ * Bottom-left panel: who you're signed in as and how you appear to others.
+ * Clicking it opens the status menu (online, idle, do not disturb,
+ * invisible, and a shortcut to your account), plus mute and deafen, which
+ * work while you are in a voice channel and say why otherwise.
+ */
+export function UserPanel() {
+  const openSettings = useUi((s) => s.openSettings);
+  const me = useMe();
+  const live = useLive((s) => s.status.state);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [menu, setMenu] = useState(false);
+  const shown = usePresence(me?.id ?? "");
+  const inVoice = useVoice((s) => s.status === "connected");
+  const vs = useVoiceStates((s) => (me ? s.byUser[me.id] : undefined));
+  const deaf = Boolean(vs?.self_deafen);
+  const muted = Boolean(vs?.self_mute) || deaf;
+  if (!me) return null;
+  const linked = live === "connected";
+  const status =
+    me.status_emoji || me.status_text
+      ? [me.status_emoji, me.status_text].filter(Boolean).join(" ")
+      : null;
+  const badgeLabel = linked ? PRESENCE_LABEL[shown] : "Not connected, messages won't arrive live";
+
+  return (
+    <div className="flex items-center gap-1 border-t border-line bg-rail/40 px-2 py-2">
+      <button
+        ref={anchor}
+        type="button"
+        onClick={() => setMenu((o) => !o)}
+        aria-haspopup="menu"
+        aria-expanded={menu}
+        aria-label={`${displayName(me)}, ${badgeLabel}. Change your status`}
+        className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-0.5 text-left hover:bg-hover/60"
+      >
+        <PresenceAvatar user={me} size={32} label={badgeLabel} />
+        <span className="min-w-0 leading-tight">
+          <span className="block truncate text-sm font-semibold">
+            {displayName(me)}
+          </span>
+          <span className="block truncate text-xs text-muted">
+            {status ?? `@${me.username}`}
+          </span>
+        </span>
+      </button>
+      {menu && (
+        <StatusMenu
+          anchor={anchor.current}
+          onClose={() => setMenu(false)}
+          onOpenAccount={() => openSettings("account")}
+        />
+      )}
+      <IconButton
+        icon={muted ? MicOff : Mic}
+        label={muted ? "Unmute" : "Mute"}
+        unavailableReason={inVoice ? undefined : "Join a voice channel to use your microphone"}
+        onClick={() => void setSelfMute(!muted)}
+        aria-pressed={muted}
+        size="sm"
+      />
+      <IconButton
+        icon={deaf ? HeadphoneOff : Headphones}
+        label={deaf ? "Undeafen" : "Deafen"}
+        unavailableReason={inVoice ? undefined : "Join a voice channel to use this"}
+        onClick={() => void setSelfDeafen(!deaf)}
+        aria-pressed={deaf}
+        size="sm"
+      />
+      <IconButton
+        icon={Settings}
+        label="Settings"
+        onClick={() => openSettings()}
+        size="sm"
+      />
+    </div>
+  );
+}

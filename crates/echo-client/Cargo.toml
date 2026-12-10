@@ -1,0 +1,26 @@
+[package]
+name = "echo-client"
+description = "ECHO API client used by the desktop core. Owns all network I/O and (from Phase 2) credentials."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+echo-shared = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+reqwest = { workspace = true }
+tracing = { workspace = true }
+tokio = { workspace = true }
+# Gateway WebSocket. Same rustls + webpki roots as reqwest, so ws:// and
+# wss:// behave like the REST client.
+tokio-tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+rand = "0.9"
+
+[dev-dependencies]
+# Session tests run against a real server on a random port.
+echo-server = { path = "../echo-server" }
+axum = { workspace = true }
+tempfile = "3"

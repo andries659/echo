@@ -1,0 +1,70 @@
+[package]
+name = "echo-desktop"
+description = "ECHO desktop core: owns networking, credentials and local prefs; the webview only renders."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+# `_lib` suffix avoids a name clash with the bin target on Windows.
+name = "echo_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.7", features = [] }
+
+[dependencies]
+echo-shared = { workspace = true }
+echo-client = { workspace = true }
+tauri = { version = "2.12", features = [] }
+tauri-plugin-notification = "2"
+# Opens the Spotify sign-in page in the system browser.
+tauri-plugin-opener = "2"
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+# Spotify sign-in (PKCE) and "now playing": see src/spotify.rs.
+reqwest = { workspace = true }
+sha2 = { workspace = true }
+base64 = { workspace = true }
+getrandom = "0.3"
+url = "2"
+html-escape = "0.2"
+
+# OS credential storage for the refresh token. Linux: Secret Service
+# (GNOME Keyring / KWallet) over D-Bus, which persists across reboots.
+# No file fallback, by design (ARCHITECTURE §4).
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6", features = ["sync-secret-service", "crypto-rust"] }
+# Voice: switch on the web view's microphone and WebRTC support (see lib.rs).
+# Same crate Tauri already uses; 2.38 is the first version with the WebRTC switch.
+webkit2gtk = { version = "2.0", features = ["v2_38"] }
+# Voice without the web view's WebRTC (many distributions build WebKitGTK without it):
+# the same peer-to-peer calls, made here (src/native_voice.rs). Building needs the
+# ALSA and Opus development files (libasound2-dev, libopus-dev on Debian-based systems).
+webrtc = "0.14"
+cpal = "0.18"
+opus = "0.4"
+bytes = "1"
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3.6", features = ["windows-native"] }
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+keyring = { version = "3.6", features = ["apple-native"] }
+# Android: an AES-GCM key kept in the Android Keystore (hardware-backed where
+# the phone has it) encrypts the token; only ciphertext lands in the app's
+# private SharedPreferences. Plugs into the same `keyring` API as desktop.
+[target.'cfg(target_os = "android")'.dependencies]
+keyring = { version = "3.6" }
+android-keyring = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+axum = { workspace = true }
+
+# Only to ask a Linux desktop which notification service it runs (settings page).
+# Same major version the notification plugin uses, so it is built once.
+[target.'cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))'.dependencies]
+notify-rust = "4"

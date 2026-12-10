@@ -1,0 +1,53 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/echo-shared",
+    "crates/echo-server",
+    "crates/echo-client",
+    "apps/desktop/src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/your-org/echo"
+rust-version = "1.90"
+
+[workspace.dependencies]
+echo-shared = { path = "crates/echo-shared" }
+echo-client = { path = "crates/echo-client" }
+
+tokio = { version = "1.47", features = ["rt-multi-thread", "macros", "signal", "net", "time", "sync"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+axum = { version = "0.8", features = ["ws"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["trace", "cors", "limit", "request-id", "util", "timeout"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "any", "sqlite", "postgres", "migrate", "macros"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+
+# Auth. Pinned to established major lines; see docs/PROGRESS.md (Phase 2 notes).
+argon2 = { version = "0.5.3", features = ["std"] }
+jsonwebtoken = "9.3"
+sha2 = "0.10"
+base64 = "0.22"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[profile.dev.package.sqlx-macros]
+opt-level = 3
+
+# tauri-plugin-notification 2.8.1 with one Android change: a notification's large
+# icon can be a picture file (a sender's avatar), not just a bundled drawable,
+# plus an ECHO status-bar icon. See apps/desktop/src-tauri/vendor/README.md.
+[patch.crates-io]
+tauri-plugin-notification = { path = "apps/desktop/src-tauri/vendor/tauri-plugin-notification" }

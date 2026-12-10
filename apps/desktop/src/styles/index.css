@@ -1,0 +1,325 @@
+@import "tailwindcss";
+
+/* Tailwind 4 only applies hover styles under @media (hover: hover). WebKitGTK
+   can report "none" (remote/virtual displays), which would hide hover-only
+   controls like message actions. This is a desktop app: hover means hover. */
+@custom-variant hover (&:hover);
+
+/*
+ * ECHO design tokens.
+ * Concept: an audio console at night. Deep plum-slate surfaces, one warm
+ * accent (brass by default, user-selectable) used the way a VU meter glows.
+ * Surfaces step up in lightness toward where conversation happens.
+ */
+
+:root,
+:root[data-theme="dark"] {
+  --bg-rail: #15121d;
+  --bg-panel: #1c1926;
+  --bg-main: #221f2e;
+  --bg-raised: #2b2739;
+  --bg-hover: #312c41;
+  --line: #353048;
+  --text: #ece8f4;
+  --text-muted: #a8a2ba;
+  --text-faint: #716b86;
+  --scrim: rgb(8 6 14 / 0.72);
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --bg-rail: #d9d9e3;
+  --bg-panel: #e8e8ef;
+  --bg-main: #f6f6f9;
+  --bg-raised: #ffffff;
+  --bg-hover: #dedee8;
+  --line: #d0d0dc;
+  --text: #1d1a27;
+  --text-muted: #565268;
+  --text-faint: #8a8699;
+  --scrim: rgb(30 26 40 / 0.45);
+  --link: #1a5fd0;
+  color-scheme: light;
+}
+
+:root {
+  /* Overwritten at runtime from prefs (see stores/prefs.ts). */
+  --accent: #e6a94a;
+  --on-accent: #1d1a27;
+  --accent-soft: color-mix(in oklab, var(--accent) 16%, transparent);
+  --accent-line: color-mix(in oklab, var(--accent) 45%, transparent);
+
+  --ok: #4fd18b;
+  --link: #6cb0ff;
+  --idle: #f2c14e;
+  --dnd: #ef5a6f;
+  --offline: #7d7891;
+
+  --rail-w: 72px;
+  --row-gap: 0.125rem;
+}
+
+:root[data-density="compact"] {
+  --row-gap: 0;
+}
+
+@theme inline {
+  --color-rail: var(--bg-rail);
+  --color-panel: var(--bg-panel);
+  --color-main: var(--bg-main);
+  --color-raised: var(--bg-raised);
+  --color-hover: var(--bg-hover);
+  --color-line: var(--line);
+  --color-fg: var(--text);
+  --color-muted: var(--text-muted);
+  --color-faint: var(--text-faint);
+  --color-accent: var(--accent);
+  --color-on-accent: var(--on-accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-line: var(--accent-line);
+  --color-ok: var(--ok);
+  --color-link: var(--link);
+  --color-idle: var(--idle);
+  --color-dnd: var(--dnd);
+  --color-offline: var(--offline);
+  --color-scrim: var(--scrim);
+
+  --font-sans: "Instrument Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Bricolage Grotesque Variable", "Instrument Sans Variable", ui-sans-serif, sans-serif;
+}
+
+html {
+  font-size: calc(16px * var(--font-scale, 1));
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+/* Pinned to the visible area (see lib/viewport.ts) so the on-screen keyboard
+   never scrolls the header and messages out of view. */
+#root {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: var(--app-h, 100%);
+  margin: 0;
+}
+
+/* The keyboard covers the navigation bar, so don't leave a gap above it. */
+.keyboard-open #root {
+  padding-bottom: 0;
+}
+
+body {
+  background: var(--bg-rail);
+  color: var(--text);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  user-select: none;
+}
+
+/* Phones draw the app under the status and navigation bars (viewport-fit=cover);
+   keep content out from under them. All zero on desktop. Full-screen overlays
+   (position: fixed) don't inherit #root's padding, so they use .safe-area. */
+#root,
+.safe-area {
+  box-sizing: border-box;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+/* No grey flash on tap in Android's WebView. */
+* {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Text people may want to copy stays selectable. */
+.selectable {
+  user-select: text;
+}
+
+/* In the base layer so utilities (e.g. focus-visible:outline-none on an
+   input inside a ringed field) can override it. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
+::selection {
+  background: var(--accent-soft);
+}
+
+/* Thin, quiet scrollbars. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+
+/* The one ambient motion: rings leaving the source while connecting. */
+@keyframes echo-ring {
+  from {
+    transform: scale(0.55);
+    opacity: 0.9;
+  }
+  to {
+    transform: scale(1.6);
+    opacity: 0;
+  }
+}
+.echo-ring {
+  animation: echo-ring 2.4s cubic-bezier(0.2, 0.6, 0.3, 1) infinite;
+}
+
+/* Sign-in brand panel: rings leave the mark and fade as they travel. */
+@keyframes echo-ripple {
+  from {
+    transform: scale(0.6);
+    opacity: 0.8;
+  }
+  to {
+    transform: scale(4.2);
+    opacity: 0;
+  }
+}
+
+.echo-ripple {
+  opacity: 0;
+  animation: echo-ripple 5.6s cubic-bezier(0.15, 0.5, 0.35, 1) infinite;
+}
+
+@keyframes pop-in {
+  from {
+    transform: translateY(6px) scale(0.98);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+.pop-in {
+  animation: pop-in 160ms ease-out;
+}
+
+/* Phone motion. One easing for everything that moves in and out. */
+@keyframes sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes sheet-out {
+  to {
+    transform: translateY(100%);
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes push-in {
+  from {
+    transform: translateX(24%);
+    opacity: 0;
+  }
+}
+@keyframes rise-in {
+  from {
+    transform: translateY(4%);
+    opacity: 0;
+  }
+}
+@keyframes msg-in {
+  from {
+    transform: translateY(8px);
+    opacity: 0;
+  }
+}
+.sheet-in {
+  animation: sheet-in 280ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.sheet-out {
+  animation: sheet-out 220ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+.sheet-backdrop-in {
+  animation: fade-in 280ms ease-out;
+}
+.sheet-backdrop-out {
+  animation: fade-out 220ms ease-in forwards;
+}
+.push-in {
+  animation: push-in 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes push-back {
+  from {
+    transform: translateX(-18%);
+    opacity: 0;
+  }
+}
+.push-back {
+  animation: push-back 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.rise-in {
+  animation: rise-in 280ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.msg-in {
+  animation: msg-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* Touch: a press you can feel. Uses `transform`, which composes with
+   Tailwind 4's separate scale/translate properties. */
+@media (pointer: coarse) {
+  button:not(:disabled),
+  [role="button"] {
+    transition-property: transform, color, background-color, opacity, box-shadow;
+    transition-duration: 120ms;
+  }
+  button:not(:disabled):active,
+  [role="button"]:active {
+    transform: scale(0.96);
+  }
+}
+
+:root[data-motion="reduced"] *,
+:root[data-motion="reduced"] *::before,
+:root[data-motion="reduced"] *::after {
+  animation-duration: 1ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 1ms !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+}
+
+/* Brief highlight on the message a reply jumped to. */
+@keyframes msg-flash {
+  from {
+    background-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  }
+}
+.msg-flash {
+  animation: msg-flash 1.6s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .msg-flash {
+    animation: none;
+    background-color: color-mix(in srgb, var(--accent) 20%, transparent);
+  }
+}

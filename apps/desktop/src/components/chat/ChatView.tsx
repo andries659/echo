@@ -1,0 +1,1040 @@
+import { appActive } from "../../lib/notifier";
+import clsx from "clsx";
+import { AlertCircle, CornerUpLeft, FileText, Paperclip, Pencil, RotateCw, SendHorizontal, SmilePlus, Trash2, X } from "lucide-react";
+import {
+  forwardRef,
+  Fragment,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import { IpcError } from "../../lib/ipc";
+import { useCoarse, usePaneVisible } from "../../lib/media";
+import { activeQuery, detokenize, pingsMe, tokenize, withTyped, type Candidate } from "../../lib/mentions";
+import { MESSAGE_MAX, type DmChannel, type ReplyRef } from "../../lib/types";
+import { useMe } from "../../stores/auth";
+import { nameOf, typingIn, useLive, type ChatItem } from "../../stores/live";
+import { toast } from "../../stores/toast";
+import { Avatar } from "../ui/Avatar";
+import { PresenceAvatar } from "../presence/StatusIcon";
+import { Button } from "../ui/Field";
+import { fileSize } from "../../lib/files";
+import { AttachmentList } from "./Attachments";
+import { EmbedList } from "./Embeds";
+import { MessageText } from "./MessageText";
+import { useUploads } from "./useUploads";
+import { EmojiPicker, ReactionBar } from "./Reactions";
+import { useMentionPool } from "./useMentionPool";
+import { ProfileTrigger } from "../profile/ProfilePopover";
+
+// Snowflake ids carry their creation time (echo-shared/src/id.rs):
+// ms since ECHO_EPOCH_MS, above 10 worker + 12 sequence bits.
+const ECHO_EPOCH = 1_767_225_600_000n;
+const GROUP_MS = 7 * 60_000;
+
+export function timeOf(m: { id: string; pending?: unknown }): number {
+  if (m.pending) return Date.now();
+  return Number((BigInt(m.id) >> 22n) + ECHO_EPOCH);
+}
+
+// "November 30, 2026"
+const dayFmt = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "long", day: "numeric" });
+const clockFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+// Tooltip: "November 30, 2026 at 2:05 PM"
+const fullFmt = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeStyle: "short" });
+// Old messages next to the name: "11/30/2026"
+const numericDayFmt = new Intl.DateTimeFormat("en-US", { month: "2-digit", day: "2-digit", year: "numeric" });
+
+function dayLabel(t: number): string {
+  const d = new Date(t);
+  const today = new Date();
+  const yesterday = new Date(Date.now() - 86_400_000);
+  if (d.toDateString() === today.toDateString()) return "Today";
+  if (d.toDateString() === yesterday.toDateString()) return "Yesterday";
+  return dayFmt.format(d);
+}
+
+/** Text next to the author name: time for today, "Yesterday at …", MM/DD/YYYY for anything older. */
+function stampLabel(t: number): string {
+  const label = dayLabel(t);
+  if (label === "Today") return clockFmt.format(t);
+  if (label === "Yesterday") return `Yesterday at ${clockFmt.format(t)}`;
+  return numericDayFmt.format(t);
+}
+
+/** What a conversation needs to know about where it is: a DM or a community channel. */
+export interface ChatTarget {
+  id: string;
+  lastMessageId: string | null;
+  /** Accessible name for the message log. */
+  logLabel: string;
+  composerLabel: string;
+  placeholder: string;
+  /** Why you can't post here, if you can't (shown in the composer). */
+  blocked: string | null;
+  /** You may delete other people's messages (Manage Messages). */
+  canModerate: boolean;
+  /** The community this channel is in, if any (for drawing and picking mentions). */
+  guildId?: string;
+  /** You may add reactions here. */
+  canReact: boolean;
+  /** You may attach files here. */
+  canAttach: boolean;
+  /** You may use @everyone and ping any role. */
+  canMentionEveryone: boolean;
+  /** Roles you hold here; a message pinging one of them is aimed at you. */
+  myRoles: string[];
+  /** Top of the history. */
+  start: ReactNode;
+  /** Shown above the messages when history can't be read. */
+  notice?: string;
+}
+
+export function dmTarget(dm: DmChannel): ChatTarget {
+  return {
+    id: dm.id,
+    lastMessageId: dm.last_message_id,
+    logLabel: `Messages with ${nameOf(dm.recipient)}`,
+    composerLabel: `Message ${nameOf(dm.recipient)}`,
+    placeholder: `Message @${dm.recipient.username}`,
+    blocked: dm.recipient.deleted ? "This account was deleted." : null,
+    canModerate: false,
+    canReact: !dm.recipient.deleted,
+    canAttach: !dm.recipient.deleted,
+    canMentionEveryone: false,
+    myRoles: [],
+    start: <ConversationStart dm={dm} />,
+  };
+}
+
+export function ChatView({ target }: { target: ChatTarget }) {
+  const dm = target;
+  const channel = useLive((s) => s.channels[dm.id]);
+  const { loadOlder, loadLatest, loadNewer, clearFocus, markRead } = useLive.getState();
+  const scroller = useRef<HTMLDivElement>(null);
+  const atBottom = useRef(true);
+  const prevHeight = useRef<number | null>(null);
+  const items = channel?.items ?? [];
+  const [replyTo, setReplyTo] = useState<ChatItem | null>(null);
+
+  // Stick to the bottom as messages arrive, unless reading back.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    if (prevHeight.current !== null) {
+      // Older page prepended: keep the same message under the eye.
+      el.scrollTop += el.scrollHeight - prevHeight.current;
+      prevHeight.current = null;
+    } else if (atBottom.current && !channel?.detached) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [items, channel?.detached]);
+
+  // A search result (or anything else) asked to be shown: scroll to it and flash it.
+  const focus = channel?.focus;
+  useLayoutEffect(() => {
+    if (!focus) return;
+    const el = scroller.current?.querySelector<HTMLElement>(`[data-mid="${CSS.escape(focus)}"]`);
+    if (!el) return;
+    atBottom.current = false;
+    prevHeight.current = null;
+    el.scrollIntoView({ block: "center" });
+    el.classList.add("msg-flash");
+    setTimeout(() => el.classList.remove("msg-flash"), 1600);
+    clearFocus(dm.id);
+  }, [focus, items, clearFocus, dm.id]);
+
+  useEffect(() => {
+    atBottom.current = true;
+  }, [dm.id]);
+
+  // Mark read while it's on screen and the window has focus (never from an old window).
+  const visible = usePaneVisible();
+  const detached = !!channel?.detached;
+  useEffect(() => {
+    if (!visible) return;
+    const read = () => appActive() && atBottom.current && !detached && markRead(dm.id);
+    read();
+    window.addEventListener("focus", read);
+    return () => window.removeEventListener("focus", read);
+  }, [dm.id, dm.lastMessageId, markRead, visible, detached]);
+
+  const onScroll = () => {
+    const el = scroller.current;
+    if (!el) return;
+    const wasBottom = atBottom.current;
+    atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    if (atBottom.current && !wasBottom && visible && !detached) markRead(dm.id);
+    // Reading forward from an old window: fetch what comes next before the end shows.
+    if (detached && !channel?.loading && el.scrollHeight - el.scrollTop - el.clientHeight < 300) void loadNewer(dm.id);
+    if (el.scrollTop < 200 && channel?.hasMore && !channel.loading && channel.loaded) {
+      prevHeight.current = el.scrollHeight;
+      void loadOlder(dm.id).then(() => {
+        // Nothing was prepended (error): don't shift on the next render.
+        if (prevHeight.current === el.scrollHeight) prevHeight.current = null;
+      });
+    }
+  };
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div
+        ref={scroller}
+        onScroll={onScroll}
+        className="min-h-0 flex-1 overflow-y-auto pb-2"
+        role="log"
+        aria-label={target.logLabel}
+      >
+        {channel?.loaded && !channel.hasMore && target.start}
+        {target.notice && (
+          <p className="mx-4 my-3 rounded-lg bg-hover/60 px-3 py-2 text-sm text-muted">{target.notice}</p>
+        )}
+        {channel?.loading && <p className="py-3 text-center text-sm text-faint">Loading messages…</p>}
+        {channel?.error && (
+          <div
+            role="alert"
+            className="mx-4 my-3 flex items-center gap-3 rounded-lg bg-dnd/10 px-3 py-2 text-sm text-dnd"
+          >
+            <AlertCircle className="size-4 shrink-0" />
+            <span className="selectable flex-1">Couldn't load messages: {channel.error}</span>
+            <Button
+              tone="ghost"
+              className="h-7 px-2.5"
+              onClick={() => (channel.loaded ? loadOlder(dm.id) : loadLatest(dm.id))}
+            >
+              Try again
+            </Button>
+          </div>
+        )}
+        <MessageList items={items} target={target} onReply={setReplyTo} />
+      </div>
+      {detached && (
+        <div className="mx-4 mb-1 flex items-center gap-3 rounded-lg bg-accent/15 px-3 py-1.5 text-sm">
+          <span className="min-w-0 flex-1 truncate">You're viewing older messages.</span>
+          <button
+            type="button"
+            className="shrink-0 font-semibold text-accent hover:underline"
+            onClick={() => {
+              atBottom.current = true;
+              void loadLatest(dm.id, true);
+            }}
+          >
+            Jump to present
+          </button>
+        </div>
+      )}
+      <TypingLine channelId={dm.id} />
+      <Composer target={target} replyTo={replyTo} onCancelReply={() => setReplyTo(null)} />
+    </div>
+  );
+}
+
+function ConversationStart({ dm }: { dm: DmChannel }) {
+  return (
+    <div className="px-4 pt-8 pb-4">
+      <PresenceAvatar user={dm.recipient} size={72} />
+      <h2 className="mt-3 font-display text-2xl font-semibold tracking-tight">{nameOf(dm.recipient)}</h2>
+      <p className="mt-1 text-sm text-muted">
+        This is the beginning of your conversation with{" "}
+        <span className="font-medium text-fg">@{dm.recipient.username}</span>.
+      </p>
+    </div>
+  );
+}
+
+function MessageList({
+  items,
+  target,
+  onReply,
+}: {
+  items: ChatItem[];
+  target: ChatTarget;
+  onReply: (m: ChatItem) => void;
+}) {
+  // Only messages that arrive while you watch slide in, not history. Your
+  // own send animates as its "sending" copy; the confirmed copy that
+  // replaces it doesn't animate again.
+  const [shownAt] = useState(() => Date.now());
+  const myId = useMe()?.id;
+  let prev: ChatItem | null = null;
+  return (
+    <ol>
+      {items.map((m) => {
+        const t = timeOf(m);
+        const pt = prev ? timeOf(prev) : 0;
+        const newDay = !prev || new Date(t).toDateString() !== new Date(pt).toDateString();
+        const grouped = !newDay && prev !== null && prev.author.id === m.author.id && t - pt < GROUP_MS;
+        prev = m;
+        return (
+          <Fragment key={m.id}>
+            {newDay && (
+              <li role="separator" className="mx-4 my-3 flex items-center gap-3 text-xs font-semibold text-faint">
+                <span className="h-px flex-1 bg-line" />
+                {dayLabel(t)}
+                <span className="h-px flex-1 bg-line" />
+              </li>
+            )}
+            <MessageRow
+              m={m}
+              grouped={grouped}
+              time={t}
+              target={target}
+              onReply={onReply}
+              fresh={m.pending === "sending" || (!m.pending && m.author.id !== myId && t > shownAt)}
+            />
+          </Fragment>
+        );
+      })}
+    </ol>
+  );
+}
+
+function MessageRow({
+  m,
+  grouped,
+  time,
+  target,
+  onReply,
+  fresh,
+}: {
+  m: ChatItem;
+  grouped: boolean;
+  time: number;
+  target: ChatTarget;
+  onReply: (m: ChatItem) => void;
+  fresh: boolean;
+}) {
+  const channelId = target.id;
+  const canModerate = target.canModerate;
+  const aimedAtMe = pingsMe(m, useMe()?.id, target.myRoles);
+  const [picker, setPicker] = useState(false);
+  const pickerBtn = useRef<HTMLButtonElement>(null);
+  const me = useMe();
+  const author = useLive((s) => s.users[m.author.id]) ?? m.author;
+  const editing = useLive((s) => s.editing === m.id);
+  const setEditing = (on: boolean) => useLive.getState().setEditing(on ? m.id : null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const mine = me?.id === m.author.id;
+  // Editing is always author-only; moderators can delete anyone's message.
+  const canDelete = mine || canModerate;
+  const { retry, discard, remove } = useLive.getState();
+  // Touch screens have no hover: tapping your own message shows its actions.
+  const coarse = useCoarse();
+  const [tapped, setTapped] = useState(false);
+  const real = !m.pending;
+
+  const doDelete = async () => {
+    setBusy(true);
+    try {
+      await remove(channelId, m.id);
+    } catch (e) {
+      toast.error(e instanceof IpcError ? e.message : String(e));
+      setBusy(false);
+      setConfirmDelete(false);
+    }
+  };
+
+  return (
+    <li
+      data-mid={m.id}
+      onClick={coarse && real && !editing ? () => setTapped((t) => !t) : undefined}
+      className={clsx(
+        "group relative flex gap-4 hover:bg-hover/40",
+        aimedAtMe && "bg-accent/10 shadow-[inset_3px_0_0_var(--accent)] hover:bg-accent/15",
+        coarse ? "px-3" : "px-4",
+        grouped ? "py-0.5" : "mt-3 py-0.5",
+        m.pending === "sending" && "opacity-60",
+        tapped && "bg-hover/40",
+        fresh && "msg-in",
+      )}
+    >
+      <div className="w-10 min-w-[40px] shrink-0">
+        {grouped ? (
+          <time
+            dateTime={new Date(time).toISOString()}
+            title={fullFmt.format(time)}
+            className="invisible block pt-1 text-right text-[0.625rem] whitespace-nowrap text-faint group-hover:visible"
+          >
+            {clockFmt.format(time)}
+          </time>
+        ) : (
+          <ProfileTrigger userId={author.id} className="rounded-full">
+            <Avatar user={author} size={40} />
+          </ProfileTrigger>
+        )}
+      </div>
+      <div className="min-w-0 flex-1">
+        {m.reply_to && <ReplyPreview reply={m.reply_to} guildId={target.guildId} />}
+        {!grouped && (
+          <p className="flex items-baseline gap-2">
+            <ProfileTrigger userId={author.id} className="rounded font-semibold hover:underline">
+              {nameOf(author)}
+            </ProfileTrigger>
+            <time dateTime={new Date(time).toISOString()} title={fullFmt.format(time)} className="text-xs text-faint">
+              {m.pending
+                ? "Sending…"
+                : stampLabel(time)}
+            </time>
+          </p>
+        )}
+        {editing ? (
+          <EditBox m={m} target={target} onDone={() => setEditing(false)} />
+        ) : (
+          <p className={clsx("selectable leading-relaxed break-words whitespace-pre-wrap", !m.content && "hidden")}>
+            <MessageText text={m.content} guildId={target.guildId} />
+            {m.edited_at && (
+              <span title={`Edited ${fullFmt.format(m.edited_at)}`} className="ml-1.5 text-[0.6875rem] text-faint">
+                (edited)
+              </span>
+            )}
+          </p>
+        )}
+        {!editing && !!m.attachments?.length && <AttachmentList attachments={m.attachments} />}
+        {!editing && !!m.embeds?.length && <EmbedList embeds={m.embeds} />}
+        {real && !!m.reactions?.length && (
+          <ReactionBar channelId={channelId} messageId={m.id} reactions={m.reactions} canReact={target.canReact} />
+        )}
+        {m.pending === "failed" && (
+          <p role="alert" className="mt-1 flex flex-wrap items-center gap-2 text-sm text-dnd">
+            <AlertCircle className="size-4" />
+            <span className="selectable">Not sent: {m.error}</span>
+            <button
+              type="button"
+              onClick={() => retry(channelId, m.nonce!)}
+              className="flex items-center gap-1 font-medium underline"
+            >
+              <RotateCw className="size-3.5" /> Retry
+            </button>
+            <button type="button" onClick={() => discard(channelId, m.nonce!)} className="font-medium underline">
+              Discard
+            </button>
+          </p>
+        )}
+        {confirmDelete && (
+          <div className="mt-1.5 flex items-center gap-2 text-sm">
+            <span className="text-muted">
+              {mine ? "Delete this message for everyone?" : `Delete ${nameOf(author)}'s message for everyone?`}
+            </span>
+            <Button tone="danger" className="h-7 px-2.5" busy={busy} onClick={doDelete}>
+              Delete
+            </Button>
+            <Button tone="ghost" className="h-7 px-2.5" disabled={busy} onClick={() => setConfirmDelete(false)}>
+              Cancel
+            </Button>
+          </div>
+        )}
+      </div>
+
+      {real && !editing && !confirmDelete && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className={clsx(
+            "absolute -top-3 right-4 rounded-md bg-raised p-0.5 shadow-md ring-1 ring-line",
+            coarse ? (tapped ? "pop-in flex" : "hidden") : picker
+              ? "flex"
+              : "hidden group-focus-within:flex group-hover:flex",
+          )}
+        >
+          {target.canReact && (
+            <div className="relative">
+              <button
+                ref={pickerBtn}
+                type="button"
+                aria-label="Add a reaction"
+                title="Add reaction"
+                onClick={() => setPicker((v) => !v)}
+                className={clsx(
+                  "grid place-items-center rounded text-muted hover:bg-hover hover:text-fg",
+                  coarse ? "size-10" : "size-7",
+                )}
+              >
+                <SmilePlus className="size-4" />
+              </button>
+              {picker && (
+                <EmojiPicker
+                  anchor={pickerBtn.current}
+                  onPick={(e) => {
+                    setPicker(false);
+                    setTapped(false);
+                    void useLive.getState().toggleReaction(channelId, m.id, e);
+                  }}
+                  onClose={() => setPicker(false)}
+                />
+              )}
+            </div>
+          )}
+          {!target.blocked && (
+            <button
+              type="button"
+              aria-label="Reply"
+              title="Reply"
+              onClick={() => {
+                setTapped(false);
+                onReply(m);
+              }}
+              className={clsx(
+                "grid place-items-center rounded text-muted hover:bg-hover hover:text-fg",
+                coarse ? "size-10" : "size-7",
+              )}
+            >
+              <CornerUpLeft className="size-4" />
+            </button>
+          )}
+          {mine && (
+            <button
+              type="button"
+              aria-label="Edit message"
+              title="Edit"
+              onClick={() => {
+                setTapped(false);
+                setEditing(true);
+              }}
+              className={clsx(
+                "grid place-items-center rounded text-muted hover:bg-hover hover:text-fg",
+                coarse ? "size-10" : "size-7",
+              )}
+            >
+              <Pencil className="size-4" />
+            </button>
+          )}
+          {canDelete && (
+            <button
+              type="button"
+              aria-label="Delete message"
+              title="Delete"
+              onClick={() => {
+                setTapped(false);
+                setConfirmDelete(true);
+              }}
+              className={clsx(
+                "grid place-items-center rounded text-muted hover:bg-hover hover:text-dnd",
+                coarse ? "size-10" : "size-7",
+              )}
+            >
+              <Trash2 className="size-4" />
+            </button>
+          )}
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** The line above a reply showing who and what it answers; click to jump to it. */
+function ReplyPreview({ reply, guildId }: { reply: ReplyRef; guildId?: string }) {
+  const author = useLive((s) => (reply.author ? s.users[reply.author.id] : undefined)) ?? reply.author;
+  const jump = () => {
+    const el = document.querySelector<HTMLElement>(`[data-mid="${CSS.escape(reply.id)}"]`);
+    if (!el) {
+      toast.info("That message is further back. Scroll up to load more history.");
+      return;
+    }
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    el.classList.add("msg-flash");
+    setTimeout(() => el.classList.remove("msg-flash"), 1600);
+  };
+  if (reply.deleted || !author) {
+    return (
+      <p className="mb-0.5 flex items-center gap-1.5 text-xs text-faint italic">
+        <CornerUpLeft className="size-3.5 shrink-0" /> The original message was deleted
+      </p>
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={jump}
+      aria-label={`Replying to ${nameOf(author)}: ${reply.content}. Jump to message`}
+      className="mb-0.5 flex max-w-full items-center gap-1.5 text-left text-xs text-muted hover:text-fg"
+    >
+      <CornerUpLeft className="size-3.5 shrink-0" />
+      <span className="shrink-0 font-semibold">{nameOf(author)}</span>
+      <span className="truncate">
+        <MessageText text={reply.content} guildId={guildId} />
+      </span>
+    </button>
+  );
+}
+
+function EditBox({ m, target, onDone }: { m: ChatItem; target: ChatTarget; onDone: () => void }) {
+  const channelId = target.id;
+  const pool = useMentionPool(target);
+  // Show mentions the way they're typed; they turn back into tokens on save.
+  const initial = useRef<{ text: string; picks: Candidate[] } | null>(null);
+  initial.current ??= detokenize(m.content, pool);
+  const picks = useRef<Candidate[]>(initial.current.picks);
+  const [text, setText] = useState(initial.current.text);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const ref = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (el) {
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    }
+  }, []);
+
+  const save = async () => {
+    const content = tokenize(text.trim(), withTyped(text, picks.current, pool));
+    if (content === m.content) return onDone();
+    if (!content) return setError("A message can't be empty. Delete it instead.");
+    setBusy(true);
+    try {
+      await useLive.getState().edit(channelId, m.id, content);
+      onDone();
+    } catch (e) {
+      setError(e instanceof IpcError ? e.message : String(e));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mt-1">
+      <AutoTextarea
+        ref={ref}
+        value={text}
+        disabled={busy}
+        onChange={(v) => {
+          setText(v);
+          setError(null);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") onDone();
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            void save();
+          }
+        }}
+        className="w-full rounded-lg bg-rail px-3 py-2 ring-1 ring-line focus:ring-2 focus:ring-accent"
+        label="Edit message"
+      />
+      <p className="mt-1 text-xs text-faint">
+        Escape to{" "}
+        <button type="button" className="text-accent hover:underline" onClick={onDone}>
+          cancel
+        </button>
+        , Enter to{" "}
+        <button type="button" className="text-accent hover:underline" onClick={save}>
+          save
+        </button>
+      </p>
+      {error && (
+        <p role="alert" className="mt-1 text-sm text-dnd">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function TypingLine({ channelId }: { channelId: string }) {
+  const typing = useLive((s) => s.typing);
+  const users = useLive((s) => s.users);
+  const [, tick] = useState(0);
+  const who = typingIn(typing, channelId);
+  useEffect(() => {
+    if (who.length === 0) return;
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, [who.length]);
+  const names = who.map((id) => (users[id] ? nameOf(users[id]) : "Someone"));
+  return (
+    <div aria-live="polite" className="h-6 px-4 text-xs text-muted">
+      {names.length > 0 && (
+        <span className="flex items-center gap-1.5">
+          <span aria-hidden className="flex gap-0.5">
+            {[0, 1, 2].map((i) => (
+              <span
+                key={i}
+                className="size-1 animate-bounce rounded-full bg-muted"
+                style={{ animationDelay: `${i * 120}ms` }}
+              />
+            ))}
+          </span>
+          <span>
+            <span className="font-semibold text-fg">{names.join(", ")}</span> {names.length === 1 ? "is" : "are"}{" "}
+            typing…
+          </span>
+        </span>
+      )}
+    </div>
+  );
+}
+
+function Composer({
+  target: dm,
+  replyTo,
+  onCancelReply,
+}: {
+  target: ChatTarget;
+  replyTo: ChatItem | null;
+  onCancelReply: () => void;
+}) {
+  const myId = useMe()?.id;
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const text = drafts[dm.id] ?? "";
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const setText = useCallback((v: string) => setDrafts((d) => ({ ...d, [dm.id]: v })), [dm.id]);
+  const uploads = useUploads(dm.id);
+  const [dragging, setDragging] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const len = [...text.trim()].length;
+  const over = len > MESSAGE_MAX;
+  const blocked = dm.blocked;
+  const pool = useMentionPool(dm);
+  const picks = useRef<Candidate[]>([]);
+  const [caret, setCaret] = useState(0);
+  // Where the caret goes once a picked mention is in the box.
+  const pendingCaret = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (pendingCaret.current === null) return;
+    ref.current?.focus();
+    ref.current?.setSelectionRange(pendingCaret.current, pendingCaret.current);
+    pendingCaret.current = null;
+  }, [text]);
+  const [active, setActive] = useState(0);
+  const [dismissed, setDismissed] = useState(false);
+
+  const coarse = useCoarse();
+  const editingAny = useLive((s) => s.editing !== null);
+  useEffect(() => {
+    // On a phone, focusing pops up the keyboard over the conversation; wait for a tap.
+    if (!editingAny && !coarse) ref.current?.focus();
+  }, [dm.id, editingAny, coarse]);
+  // Replying puts you straight in the box.
+  useEffect(() => {
+    if (replyTo) ref.current?.focus();
+  }, [replyTo]);
+
+  // What is being typed after an `@` or `#`, and what could it be.
+  const q = dismissed ? null : activeQuery(text, caret);
+  const options = useMemo(() => {
+    if (!q) return [];
+    const needle = q.query.toLowerCase();
+    const want = q.trigger === "#" ? (c: Candidate) => c.kind === "channel" : (c: Candidate) => c.kind !== "channel";
+    return pool
+      .filter((c) => want(c) && c.pingable !== (q.trigger === "#"))
+      .filter((c) => !needle || c.label.toLowerCase().includes(needle) || c.insert.toLowerCase().slice(1).includes(needle))
+      .sort((a, b) => {
+        const rank = (c: Candidate) => (c.insert.toLowerCase().slice(1).startsWith(needle) || c.label.toLowerCase().startsWith(needle) ? 0 : 1);
+        return rank(a) - rank(b) || a.label.localeCompare(b.label);
+      })
+      .slice(0, 8);
+  }, [q, pool]);
+  const open = options.length > 0;
+  const shown = Math.min(active, Math.max(options.length - 1, 0));
+
+  const pick = (c: Candidate) => {
+    if (!q) return;
+    const before = text.slice(0, q.start);
+    const after = text.slice(caret);
+    const next = `${before}${c.insert} ${after}`;
+    if (!picks.current.includes(c)) picks.current.push(c);
+    setText(next);
+    const pos = before.length + c.insert.length + 1;
+    setCaret(pos);
+    pendingCaret.current = pos;
+  };
+
+  const send = () => {
+    const trimmed = text.trim();
+    if ((!trimmed && uploads.ready.length === 0) || over || uploads.uploading) return;
+    const content = trimmed ? tokenize(trimmed, withTyped(trimmed, picks.current, pool)) : "";
+    const reply: ReplyRef | undefined = replyTo
+      ? { id: replyTo.id, author: replyTo.author, content: replyTo.content.slice(0, 140), deleted: false }
+      : undefined;
+    useLive.getState().send(dm.id, content, reply, uploads.ready);
+    uploads.clear();
+    picks.current = [];
+    setText("");
+    onCancelReply();
+  };
+
+  const canSend = (!!text.trim() || uploads.ready.length > 0) && !over && !uploads.uploading && blocked === null;
+  const takeFiles = (list: FileList | null | undefined) => {
+    if (!dm.canAttach || !list?.length) return;
+    uploads.add([...list]);
+  };
+
+  const replyName = replyTo ? nameOf(useLive.getState().users[replyTo.author.id] ?? replyTo.author) : "";
+
+  return (
+    <div
+      className={clsx("relative", coarse ? "px-2 pb-2" : "px-4 pb-4")}
+      onDragOver={(e) => {
+        if (dm.canAttach && blocked === null && e.dataTransfer.types.includes("Files")) {
+          e.preventDefault();
+          setDragging(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+      }}
+      onDrop={(e) => {
+        setDragging(false);
+        if (!dm.canAttach || blocked !== null || !e.dataTransfer.files.length) return;
+        e.preventDefault();
+        takeFiles(e.dataTransfer.files);
+      }}
+    >
+      {dragging && (
+        <div className="pointer-events-none absolute inset-x-2 inset-y-0 z-30 grid place-items-center rounded-xl border-2 border-dashed border-accent bg-bg/80 font-medium">
+          Drop to attach
+        </div>
+      )}
+      {open && (
+        <ul
+          role="listbox"
+          aria-label={q?.trigger === "#" ? "Channels" : "People and roles"}
+          className={clsx(
+            "pop-in absolute bottom-full z-20 mb-1 max-h-64 overflow-y-auto rounded-xl bg-raised p-1 shadow-xl ring-1 ring-line",
+            coarse ? "inset-x-2" : "inset-x-4",
+          )}
+        >
+          {options.map((c, i) => (
+            <li key={c.token} role="option" aria-selected={i === shown}>
+              <button
+                type="button"
+                // Keep focus (and the phone keyboard) in the box.
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={() => pick(c)}
+                onMouseEnter={() => setActive(i)}
+                className={clsx(
+                  "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left",
+                  i === shown ? "bg-hover" : "hover:bg-hover/60",
+                )}
+              >
+                <span className="truncate font-medium" style={c.color ? { color: c.color } : undefined}>
+                  {c.kind === "channel" ? "#" : c.kind === "user" ? "" : "@"}
+                  {c.label}
+                </span>
+                {c.hint && <span className="truncate text-xs text-faint">{c.hint}</span>}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {replyTo && (
+        <div className="flex items-center gap-2 rounded-t-xl bg-hover/60 px-3 py-1.5 text-sm text-muted">
+          <CornerUpLeft className="size-4 shrink-0" />
+          <span className="min-w-0 flex-1 truncate">
+            Replying to <strong className="text-fg">{replyName}</strong>
+          </span>
+          <button
+            type="button"
+            aria-label="Cancel reply"
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={onCancelReply}
+            className="grid size-6 place-items-center rounded hover:text-fg"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+      )}
+      {uploads.items.length > 0 && (
+        <ul
+          aria-label="Files to send"
+          className={clsx("flex flex-wrap gap-2 bg-rail p-2 ring-1 ring-line", replyTo ? "" : "rounded-t-xl")}
+        >
+          {uploads.items.map((u) => (
+            <li
+              key={u.key}
+              className={clsx(
+                "relative flex w-40 items-center gap-2 rounded-lg bg-hover p-2 text-sm",
+                u.state === "failed" && "ring-1 ring-dnd",
+              )}
+            >
+              {u.preview ? (
+                <img src={u.preview} alt="" className="size-10 shrink-0 rounded object-cover" />
+              ) : (
+                <FileText className="size-10 shrink-0 p-1 text-muted" aria-hidden />
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="truncate" title={u.name}>
+                  {u.name}
+                </p>
+                <p className={clsx("truncate text-xs", u.state === "failed" ? "text-dnd" : "text-faint")} title={u.error}>
+                  {u.state === "uploading" ? "Uploading…" : u.state === "failed" ? u.error : fileSize(u.size)}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label={`Remove ${u.name}`}
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={() => uploads.remove(u.key)}
+                className="absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full bg-raised ring-1 ring-line hover:text-fg"
+              >
+                <X className="size-3" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div
+        className={clsx(
+          "flex items-end gap-1 bg-rail ring-1",
+          replyTo || uploads.items.length > 0 ? "rounded-b-xl" : "rounded-xl",
+          coarse ? "pr-1 pl-3" : "px-4",
+          over ? "ring-dnd" : "ring-line focus-within:ring-accent",
+        )}
+      >
+        {dm.canAttach && blocked === null && (
+          <>
+            <input
+              ref={fileInput}
+              type="file"
+              multiple
+              hidden
+              onChange={(e) => {
+                takeFiles(e.target.files);
+                e.target.value = "";
+              }}
+            />
+            <button
+              type="button"
+              aria-label="Attach a file"
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={() => fileInput.current?.click()}
+              className="mb-1 -ml-2 grid size-10 shrink-0 place-items-center rounded-lg text-muted hover:text-fg"
+            >
+              <Paperclip className="size-5" />
+            </button>
+          </>
+        )}
+        <AutoTextarea
+          ref={ref}
+          onPaste={(e) => {
+            if (dm.canAttach && e.clipboardData.files.length) {
+              e.preventDefault();
+              takeFiles(e.clipboardData.files);
+            }
+          }}
+          value={text}
+          disabled={blocked !== null}
+          label={dm.composerLabel}
+          placeholder={blocked ?? dm.placeholder}
+          onChange={(v) => {
+            setText(v);
+            setCaret(ref.current?.selectionStart ?? v.length);
+            setDismissed(false);
+            setActive(0);
+            if (v.trim()) useLive.getState().typed(dm.id);
+          }}
+          onSelect={() => setCaret(ref.current?.selectionStart ?? 0)}
+          onKeyDown={(e) => {
+            if (open && !e.nativeEvent.isComposing) {
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault();
+                const step = e.key === "ArrowDown" ? 1 : -1;
+                setActive((shown + step + options.length) % options.length);
+                return;
+              }
+              if (e.key === "Enter" || e.key === "Tab") {
+                e.preventDefault();
+                pick(options[shown]);
+                return;
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setDismissed(true);
+                return;
+              }
+            }
+            if (e.key === "Escape" && replyTo) {
+              e.preventDefault();
+              onCancelReply();
+              return;
+            }
+            // Phone keyboards: Enter is a new line, the Send button sends.
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !coarse) {
+              e.preventDefault();
+              send();
+            } else if (e.key === "ArrowUp" && !text) {
+              // Edit your last message, like most chat apps.
+              const items = useLive.getState().channels[dm.id]?.items ?? [];
+              const last = [...items].reverse().find((m) => !m.pending && m.author.id === myId);
+              if (last) {
+                e.preventDefault();
+                useLive.getState().setEditing(last.id);
+              }
+            }
+          }}
+          className="max-h-60 min-w-0 flex-1 bg-transparent py-3"
+        />
+        {coarse && (
+          <button
+            type="button"
+            aria-label="Send"
+            disabled={!canSend}
+            // Keep the keyboard open: don't let the tap take focus from the text box.
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={send}
+            className="mb-1 grid size-10 shrink-0 place-items-center rounded-lg text-accent disabled:text-faint"
+          >
+            <SendHorizontal className="size-5" />
+          </button>
+        )}
+      </div>
+      {len > MESSAGE_MAX - 200 && (
+        <p className={clsx("mt-1 text-right text-xs", over ? "text-dnd" : "text-faint")}>
+          {len} / {MESSAGE_MAX}
+          {over && " — shorten it to send"}
+        </p>
+      )}
+    </div>
+  );
+}
+
+const AutoTextarea = forwardRef<
+  HTMLTextAreaElement,
+  {
+    value: string;
+    onChange: (v: string) => void;
+    onKeyDown?: (e: KeyboardEvent<HTMLTextAreaElement>) => void;
+    onSelect?: () => void;
+    onPaste?: (e: ClipboardEvent<HTMLTextAreaElement>) => void;
+    className?: string;
+    placeholder?: string;
+    disabled?: boolean;
+    label: string;
+  }
+>(function AutoTextarea({ value, onChange, onKeyDown, onSelect, onPaste, className, placeholder, disabled, label }, ref) {
+  const inner = useRef<HTMLTextAreaElement | null>(null);
+  useLayoutEffect(() => {
+    const el = inner.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [value]);
+  return (
+    <textarea
+      ref={(el) => {
+        inner.current = el;
+        if (typeof ref === "function") ref(el);
+        else if (ref) ref.current = el;
+      }}
+      rows={1}
+      value={value}
+      disabled={disabled}
+      aria-label={label}
+      placeholder={placeholder}
+      onChange={(e) => onChange(e.target.value)}
+      onKeyDown={onKeyDown}
+      onSelect={onSelect}
+      onPaste={onPaste}
+      className={clsx(
+        "selectable block resize-none text-[0.9375rem] leading-relaxed outline-none focus-visible:outline-none placeholder:text-faint disabled:cursor-not-allowed",
+        className,
+      )}
+    />
+  );
+});

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ECHO's mark as a status-bar icon: Android uses only the shape, so one colour. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="1024"
+    android:viewportHeight="1024">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M 294 512 A 92 92 0 1 0 478 512 A 92 92 0 1 0 294 512 Z" />
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="64"
+        android:strokeLineCap="round"
+        android:pathData="M 386 300 A 212 212 0 0 1 386 724" />
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="56"
+        android:strokeLineCap="round"
+        android:pathData="M 386 196 A 316 316 0 0 1 386 828" />
+</vector>

@@ -1,0 +1,640 @@
+//! Messages in DMs and community channels: opening DMs, history, sending,
+//! editing, deleting, typing and read state.
+//!
+//! Access rules:
+//! - DMs: you can read any DM you're in. Sending needs the other person to
+//!   accept DMs from you (their privacy setting) and neither of you to have
+//!   blocked the other.
+//! - Community channels: you need to be a member who can see the channel
+//!   (`VIEW_CHANNEL`), plus `READ_HISTORY` to load messages, `SEND_MESSAGES`
+//!   to send or show typing, and `MANAGE_MESSAGES` to delete other people's.
+//!
+//! A channel you can't see is a 404 either way, so ids can't be probed.
+
+use crate::auth::tokens::now_ms;
+use crate::auth::AuthUser;
+use crate::error::{AppError, AppResult};
+use crate::guilds::{self, missing};
+use crate::rate_limit::Limit;
+use crate::state::AppState;
+use crate::store::{self, messages::Page};
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::routing::{get, patch, post, put};
+use axum::{Json, Router};
+use echo_shared::api::{
+    AckRequest, DmChannel, EditMessageRequest, Message, MessageQuery, OpenDmRequest,
+    RelationshipKind, SendMessageRequest, MESSAGES_PAGE_DEFAULT, MESSAGES_PAGE_MAX,
+};
+use echo_shared::gateway::Event;
+use echo_shared::api::{ChannelKind, ATTACHMENTS_PER_MESSAGE_MAX};
+use echo_shared::mentions;
+use echo_shared::{validate, Permissions, Snowflake};
+
+const NONCE_MAX: usize = 64;
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/users/@me/channels", get(list_dms).post(open_dm))
+        .route("/channels/{id}", get(get_channel))
+        .route(
+            "/channels/{id}/messages",
+            get(list_messages).post(send_message),
+        )
+        .route(
+            "/channels/{id}/messages/{mid}",
+            patch(edit_message).delete(delete_message),
+        )
+        .route(
+            "/channels/{id}/messages/{mid}/reactions/{emoji}/@me",
+            put(add_reaction).delete(remove_reaction),
+        )
+        .route("/channels/{id}/typing", post(typing))
+        .route("/channels/{id}/ack", post(ack))
+}
+
+async fn list_dms(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> AppResult<Json<Vec<DmChannel>>> {
+    Ok(Json(
+        store::channels::list_dms(&state.db, auth.user_id).await?,
+    ))
+}
+
+async fn open_dm(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(req): Json<OpenDmRequest>,
+) -> AppResult<Json<DmChannel>> {
+    let me = auth.user_id;
+    let them = req.recipient_id.0;
+    if them == me {
+        return Err(AppError::BadRequest(
+            "You can't open a conversation with yourself.".into(),
+        ));
+    }
+    store::users::find_by_id(&state.db, them)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    let id = match store::channels::find_dm_id(&state.db, me, them).await? {
+        // An existing conversation always opens, so its history stays readable.
+        Some(id) => id,
+        None => {
+            ensure_can_message(&state, me, them).await?;
+            let id = state.ids.next_id().map_err(anyhow::Error::from)?.0;
+            match store::channels::create_dm(&state.db, id, me, them, now_ms()).await {
+                Ok(()) => id,
+                // Both sides opened it at the same moment; use the one that won.
+                Err(e) if store::is_unique_violation(&e) => {
+                    store::channels::find_dm_id(&state.db, me, them)
+                        .await?
+                        .ok_or(AppError::NotFound)?
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+    };
+    let dm = store::channels::dm_for(&state.db, id, me)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    state.hub.dispatch(me, Event::ChannelCreate(dm.clone()));
+    Ok(Json(dm))
+}
+
+async fn get_channel(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<Snowflake>,
+) -> AppResult<Json<DmChannel>> {
+    Ok(Json(
+        store::channels::dm_for(&state.db, id.0, auth.user_id)
+            .await?
+            .ok_or(AppError::NotFound)?,
+    ))
+}
+
+async fn list_messages(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<Snowflake>,
+    Query(q): Query<MessageQuery>,
+) -> AppResult<Json<Vec<Message>>> {
+    access(&state, id.0, auth.user_id)
+        .await?
+        .need(Permissions::READ_HISTORY, "read this channel's history")?;
+    let page = match (q.around, q.before, q.after) {
+        (Some(c), None, None) => Page::Around(c.0),
+        (Some(_), _, _) | (None, Some(_), Some(_)) => {
+            return Err(AppError::BadRequest(
+                "Use only one of `around`, `before` and `after`.".into(),
+            ))
+        }
+        (None, Some(b), None) => Page::Before(b.0),
+        (None, None, Some(a)) => Page::After(a.0),
+        (None, None, None) => Page::Latest,
+    };
+    let limit = q
+        .limit
+        .unwrap_or(MESSAGES_PAGE_DEFAULT)
+        .clamp(1, MESSAGES_PAGE_MAX);
+    Ok(Json(
+        store::messages::list(&state.db, id.0, page, limit, auth.user_id).await?,
+    ))
+}
+
+async fn send_message(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<Snowflake>,
+    Json(req): Json<SendMessageRequest>,
+) -> AppResult<Json<Message>> {
+    let me = auth.user_id;
+    let access = access(&state, id.0, me).await?;
+    access.need(Permissions::SEND_MESSAGES, "send messages here")?;
+    state
+        .limiter
+        .check(&format!("msg:{me}"), Limit::MESSAGE_PER_USER)?;
+    let files: Vec<i64> = req.attachments.iter().map(|a| a.0).collect();
+    let distinct: std::collections::HashSet<_> = files.iter().collect();
+    if files.len() > ATTACHMENTS_PER_MESSAGE_MAX || distinct.len() != files.len() {
+        return Err(AppError::coded(
+            StatusCode::BAD_REQUEST,
+            "bad_attachment",
+            format!("A message can have up to {ATTACHMENTS_PER_MESSAGE_MAX} different files."),
+        ));
+    }
+    if !files.is_empty() {
+        access.need(Permissions::ATTACH_FILES, "attach files here")?;
+    }
+    // A message made only of files needs no text.
+    let content = if files.is_empty() || !req.content.trim().is_empty() {
+        validate::message_content(&req.content)?
+    } else {
+        String::new()
+    };
+    if !store::attachments::claimable(&state.db, &files, me, id.0).await? {
+        return Err(not_available());
+    }
+    if req.nonce.as_ref().is_some_and(|n| n.len() > NONCE_MAX) {
+        return Err(AppError::BadRequest(format!(
+            "`nonce` can be at most {NONCE_MAX} bytes."
+        )));
+    }
+    if let Access::Dm(recipients) = &access {
+        for &other in recipients.iter().filter(|&&u| u != me) {
+            ensure_can_message(&state, me, other).await?;
+        }
+    }
+
+    // The message being answered, and who wrote it (they get pinged).
+    let mut reply_author: Option<i64> = None;
+    let reply_to = match req.reply_to {
+        Some(r) => match store::messages::get(&state.db, id.0, r.0, me).await? {
+            Some(original) => {
+                reply_author = Some(original.author.id.0);
+                Some(r.0)
+            }
+            None => {
+                return Err(AppError::coded(
+                    StatusCode::BAD_REQUEST,
+                    "bad_reply",
+                    "The message you're replying to is gone or isn't in this channel.",
+                ))
+            }
+        },
+        None => None,
+    };
+    let pings = resolve_mentions(&state, &access, id.0, me, &content).await?;
+
+    let msg_id = state.ids.next_id().map_err(anyhow::Error::from)?.0;
+    let Some(first) =
+        store::messages::insert(&state.db, msg_id, id.0, me, &content, reply_to, &pings, &files).await?
+    else {
+        return Err(not_available());
+    };
+    let message = store::messages::get(&state.db, id.0, msg_id, me)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    // Your own message counts as read, on every device.
+    store::channels::ack(&state.db, me, id.0, msg_id).await?;
+
+    let recipients = access.audience(&state, id.0).await?;
+    // Whoever this message pings gets a badge until they read the channel.
+    let pinged = pinged(&state, &access, &recipients, me, &pings, reply_author).await?;
+    store::notifications::bump_mentions(&state.db, id.0, &pinged).await?;
+    if first && matches!(access, Access::Dm(_)) {
+        // The DM now shows in everyone's list, not just the opener's.
+        for &uid in &recipients {
+            if let Some(dm) = store::channels::dm_for(&state.db, id.0, uid).await? {
+                state.hub.dispatch(uid, Event::ChannelCreate(dm));
+            }
+        }
+    }
+    for &uid in &recipients {
+        let mut m = message.clone();
+        if uid == me {
+            m.nonce = req.nonce.clone();
+        }
+        state.hub.dispatch(uid, Event::MessageCreate(m));
+    }
+    state.hub.dispatch(
+        me,
+        Event::ChannelAck {
+            channel_id: id,
+            message_id: Snowflake(msg_id),
+        },
+    );
+
+    // Link previews arrive a little later, as an update to this message.
+    crate::embeds::spawn(state.clone(), id.0, msg_id, me, crate::embeds::urls_in(&content), recipients);
+
+    let mut reply = message;
+    reply.nonce = req.nonce;
+    Ok(Json(reply))
+}
+
+async fn edit_message(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((id, mid)): Path<(Snowflake, Snowflake)>,
+    Json(req): Json<EditMessageRequest>,
+) -> AppResult<Json<Message>> {
+    let access = access(&state, id.0, auth.user_id).await?;
+    let content = validate::message_content(&req.content)?;
+    if !store::messages::edit(&state.db, id.0, mid.0, auth.user_id, &content, now_ms()).await? {
+        return Err(not_yours_or_missing(&state, id.0, mid.0).await);
+    }
+    // An edit changes who the text mentions, but never notifies anyone again.
+    let pings = resolve_mentions(&state, &access, id.0, auth.user_id, &content).await?;
+    store::messages::set_mentions(&state.db, mid.0, &pings).await?;
+    // Previews for links that are no longer there go now; new links get one shortly.
+    let fresh = crate::embeds::after_edit(&state, mid.0, &content).await?;
+    let message = store::messages::get(&state.db, id.0, mid.0, auth.user_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let recipients = access.audience(&state, id.0).await?;
+    // Reactions are per viewer; people already hold them and get changes as
+    // their own events.
+    let mut event_msg = message.clone();
+    event_msg.reactions.clear();
+    state
+        .hub
+        .dispatch_many(recipients.clone(), &Event::MessageUpdate(event_msg));
+    crate::embeds::spawn(state.clone(), id.0, mid.0, auth.user_id, fresh, recipients);
+    Ok(Json(message))
+}
+
+async fn delete_message(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((id, mid)): Path<(Snowflake, Snowflake)>,
+) -> AppResult<StatusCode> {
+    let access = access(&state, id.0, auth.user_id).await?;
+    // Moderators can delete anyone's message in a community channel.
+    let author = if access.has(Permissions::MANAGE_MESSAGES) {
+        None
+    } else {
+        Some(auth.user_id)
+    };
+    if !store::messages::delete(&state.db, id.0, mid.0, author, now_ms()).await? {
+        return Err(not_yours_or_missing(&state, id.0, mid.0).await);
+    }
+    let recipients = access.audience(&state, id.0).await?;
+    state.hub.dispatch_many(
+        recipients,
+        &Event::MessageDelete {
+            id: mid,
+            channel_id: id,
+        },
+    );
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn not_available() -> AppError {
+    AppError::coded(
+        StatusCode::BAD_REQUEST,
+        "bad_attachment",
+        "One of the files is gone or was already sent. Add it again.",
+    )
+}
+
+/// What a message's text actually pings, as `(kind, target)` rows: people who
+/// can see the channel, roles that are mentionable (or when the sender may
+/// mention anyone), and `@everyone` only with MENTION_EVERYONE. Anything else
+/// stays plain text and notifies nobody.
+async fn resolve_mentions(
+    state: &AppState,
+    access: &Access,
+    channel: i64,
+    me: i64,
+    content: &str,
+) -> AppResult<Vec<(i64, i64)>> {
+    use store::messages::{MENTION_EVERYONE, MENTION_ROLE, MENTION_USER};
+    let found = mentions::parse(content);
+    if found.users.is_empty() && found.roles.is_empty() && !found.everyone {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    let audience = access.audience(state, channel).await?;
+    out.extend(
+        found
+            .users
+            .iter()
+            .filter(|u| **u != me && audience.contains(u))
+            .map(|&u| (MENTION_USER, u)),
+    );
+    if let Access::Guild { guild_id, perms } = access {
+        let may_all = perms.has(Permissions::MENTION_EVERYONE);
+        if !found.roles.is_empty() {
+            let data = guilds::GuildData::load(state, *guild_id).await?;
+            out.extend(
+                found
+                    .roles
+                    .iter()
+                    .filter(|r| **r != *guild_id)
+                    .filter(|r| data.roles.iter().any(|x| x.id.0 == **r && (x.mentionable || may_all)))
+                    .map(|&r| (MENTION_ROLE, r)),
+            );
+        }
+        if found.everyone && may_all {
+            out.push((MENTION_EVERYONE, 0));
+        }
+    }
+    Ok(out)
+}
+
+/// Everyone who should see a badge for a new message: people it mentions
+/// (directly, by role, or `@everyone`), the author of the message it replies
+/// to, and in a DM the other person. Only people who can read the channel,
+/// never the sender.
+async fn pinged(
+    state: &AppState,
+    access: &Access,
+    audience: &[i64],
+    me: i64,
+    pings: &[(i64, i64)],
+    reply_author: Option<i64>,
+) -> AppResult<Vec<i64>> {
+    use store::messages::{MENTION_EVERYONE, MENTION_ROLE, MENTION_USER};
+    let mut out: std::collections::HashSet<i64> = std::collections::HashSet::new();
+    out.extend(reply_author);
+    match access {
+        Access::Dm(recipients) => out.extend(recipients.iter().copied()),
+        Access::Guild { guild_id, .. } => {
+            let roles: Vec<i64> = pings.iter().filter(|(k, _)| *k == MENTION_ROLE).map(|(_, id)| *id).collect();
+            for (kind, id) in pings {
+                match *kind {
+                    MENTION_USER => {
+                        out.insert(*id);
+                    }
+                    MENTION_EVERYONE => out.extend(audience.iter().copied()),
+                    _ => {}
+                }
+            }
+            if !roles.is_empty() {
+                for (user, held) in store::guilds::all_member_roles(&state.db, *guild_id).await? {
+                    if held.iter().any(|r| roles.contains(r)) {
+                        out.insert(user);
+                    }
+                }
+            }
+        }
+    }
+    out.remove(&me);
+    out.retain(|u| audience.contains(u));
+    Ok(out.into_iter().collect())
+}
+
+async fn add_reaction(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((id, mid, emoji)): Path<(Snowflake, Snowflake, String)>,
+) -> AppResult<StatusCode> {
+    let me = auth.user_id;
+    let access = access(&state, id.0, me).await?;
+    access.need(Permissions::READ_HISTORY, "read this channel's history")?;
+    access.need(Permissions::ADD_REACTIONS, "add reactions here")?;
+    state.limiter.check(&format!("react:{me}"), Limit::REACTION_PER_USER)?;
+    let emoji = validate::emoji(&emoji)?;
+    if let Access::Dm(recipients) = &access {
+        for &other in recipients.iter().filter(|&&u| u != me) {
+            ensure_can_message(&state, me, other).await?;
+        }
+    }
+    store::messages::get(&state.db, id.0, mid.0, me)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    match store::messages::add_reaction(&state.db, mid.0, me, &emoji, now_ms()).await? {
+        store::messages::React::AlreadyThere => {}
+        store::messages::React::TooMany => {
+            return Err(AppError::coded(
+                StatusCode::CONFLICT,
+                "too_many_reactions",
+                "This message already has the most different reactions it can hold.",
+            ))
+        }
+        store::messages::React::Added => {
+            let recipients = access.audience(&state, id.0).await?;
+            state.hub.dispatch_many(
+                recipients,
+                &Event::ReactionAdd {
+                    channel_id: id,
+                    message_id: mid,
+                    user_id: Snowflake(me),
+                    emoji,
+                },
+            );
+        }
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn remove_reaction(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((id, mid, emoji)): Path<(Snowflake, Snowflake, String)>,
+) -> AppResult<StatusCode> {
+    let me = auth.user_id;
+    let access = access(&state, id.0, me).await?;
+    access.need(Permissions::READ_HISTORY, "read this channel's history")?;
+    state.limiter.check(&format!("react:{me}"), Limit::REACTION_PER_USER)?;
+    let emoji = validate::emoji(&emoji)?;
+    if store::messages::remove_reaction(&state.db, mid.0, me, &emoji).await? {
+        let recipients = access.audience(&state, id.0).await?;
+        state.hub.dispatch_many(
+            recipients,
+            &Event::ReactionRemove {
+                channel_id: id,
+                message_id: mid,
+                user_id: Snowflake(me),
+                emoji,
+            },
+        );
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn typing(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<Snowflake>,
+) -> AppResult<StatusCode> {
+    let me = auth.user_id;
+    let access = access(&state, id.0, me).await?;
+    access.need(Permissions::SEND_MESSAGES, "send messages here")?;
+    state
+        .limiter
+        .check(&format!("typing:{me}"), Limit::TYPING_PER_USER)?;
+    let recipients = access.audience(&state, id.0).await?;
+    let event = Event::TypingStart {
+        channel_id: id,
+        user_id: Snowflake(me),
+        at: now_ms(),
+    };
+    let dm = matches!(access, Access::Dm(_));
+    for &uid in recipients.iter().filter(|&&u| u != me) {
+        // Nobody sees typing across a block in a DM, either way.
+        if !dm || !store::relationships::blocked_either_way(&state.db, me, uid).await? {
+            state.hub.dispatch(uid, event.clone());
+        }
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn ack(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<Snowflake>,
+    Json(req): Json<AckRequest>,
+) -> AppResult<StatusCode> {
+    access(&state, id.0, auth.user_id).await?;
+    if store::channels::ack(&state.db, auth.user_id, id.0, req.message_id.0).await? {
+        state.hub.dispatch(
+            auth.user_id,
+            Event::ChannelAck {
+                channel_id: id,
+                message_id: req.message_id,
+            },
+        );
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// What the caller can do in a channel.
+pub(super) enum Access {
+    /// A DM they're in, with everyone in it.
+    Dm(Vec<i64>),
+    /// A community text channel they can see.
+    Guild {
+        guild_id: i64,
+        perms: Permissions,
+    },
+}
+
+impl Access {
+    /// The community the channel belongs to; `None` for a DM.
+    pub(super) fn guild_id(&self) -> Option<i64> {
+        match self {
+            Access::Dm(_) => None,
+            Access::Guild { guild_id, .. } => Some(*guild_id),
+        }
+    }
+
+    pub(super) fn has(&self, p: Permissions) -> bool {
+        match self {
+            Access::Dm(_) => false,
+            Access::Guild { perms, .. } => perms.has(p),
+        }
+    }
+
+    /// Require a permission in a community channel. DMs have their own
+    /// rules (privacy settings, blocks), checked separately.
+    pub(super) fn need(&self, p: Permissions, what: &str) -> AppResult<()> {
+        match self {
+            Access::Dm(_) => Ok(()),
+            Access::Guild { perms, .. } if perms.has(p) => Ok(()),
+            Access::Guild { .. } => Err(missing(what)),
+        }
+    }
+
+    /// Who hears about activity in the channel.
+    pub(super) async fn audience(&self, state: &AppState, channel: i64) -> AppResult<Vec<i64>> {
+        match self {
+            Access::Dm(r) => Ok(r.clone()),
+            Access::Guild { guild_id, .. } => {
+                guilds::GuildData::load(state, *guild_id)
+                    .await?
+                    .audience(state, channel)
+                    .await
+            }
+        }
+    }
+}
+
+/// 404 unless `user` is in the DM, or can see the community text channel.
+pub(super) async fn access(state: &AppState, channel_id: i64, user: i64) -> AppResult<Access> {
+    if let Some(ctx) = guilds::ctx_for_channel(state, channel_id, user).await? {
+        let (row, perms) = ctx.channel(state, channel_id).await?;
+        if row.kind != ChannelKind::Text {
+            return Err(AppError::BadRequest("Only text channels have messages.".into()));
+        }
+        return Ok(Access::Guild {
+            guild_id: ctx.guild.id,
+            perms,
+        });
+    }
+    let recipients = store::channels::recipients(&state.db, channel_id).await?;
+    if !recipients.contains(&user) {
+        return Err(AppError::NotFound);
+    }
+    Ok(Access::Dm(recipients))
+}
+
+/// Whether `me` may send `them` a message. One message for every reason,
+/// so a block can't be told apart from a privacy setting.
+pub(super) async fn ensure_can_message(state: &AppState, me: i64, them: i64) -> AppResult<()> {
+    let refuse = || {
+        AppError::coded(
+            StatusCode::FORBIDDEN,
+            "cannot_message",
+            "You can't message them right now. They may only accept messages from friends and people in their communities.",
+        )
+    };
+    if store::users::find_by_id(&state.db, them).await?.is_none() {
+        return Err(AppError::coded(
+            StatusCode::FORBIDDEN,
+            "cannot_message",
+            "This account was deleted.",
+        ));
+    }
+    if store::relationships::blocked_either_way(&state.db, me, them).await? {
+        return Err(refuse());
+    }
+    let allowed = match store::users::privacy(&state.db, them).await?.dm_permission {
+        0 => false,
+        1 => {
+            store::relationships::get(&state.db, me, them).await? == Some(RelationshipKind::Friend)
+                || store::guilds::share_guild(&state.db, me, them).await?
+        }
+        _ => true,
+    };
+    if allowed {
+        Ok(())
+    } else {
+        Err(refuse())
+    }
+}
+
+async fn not_yours_or_missing(state: &AppState, channel_id: i64, id: i64) -> AppError {
+    match store::messages::get(&state.db, channel_id, id, 0).await {
+        Ok(Some(_)) => AppError::coded(
+            StatusCode::FORBIDDEN,
+            "not_author",
+            "You can only change your own messages.",
+        ),
+        Ok(None) => AppError::NotFound,
+        Err(e) => e.into(),
+    }
+}

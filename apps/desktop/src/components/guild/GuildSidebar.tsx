@@ -1,0 +1,385 @@
+import clsx from "clsx";
+import {
+  ChevronDown,
+  ChevronRight,
+  FolderPlus,
+  Hash,
+  LogOut,
+  PenLine,
+  Plus,
+  Settings,
+  UserPlus,
+  Volume2,
+  Bell,
+  BellOff,
+} from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { api } from "../../lib/ipc";
+import { usePaneVisible } from "../../lib/media";
+import { canIn, canOpenSettings, has, isOwner } from "../../lib/permissions";
+import type { ChannelKind, Guild, GuildChannel } from "../../lib/types";
+import { useMe } from "../../stores/auth";
+import { channelBadge, expectDeparture, useLive } from "../../stores/live";
+import { findOverride, isMuted } from "../../lib/notifications";
+import { NotificationDialog } from "../notifications/NotificationDialog";
+import { PingBadge } from "../notifications/PingBadge";
+import { ConfirmDialog } from "../ui/Dialog";
+import { Tooltip } from "../ui/Tooltip";
+import { joinChannel } from "../../lib/voice/actions";
+import { useVoice } from "../../stores/voice";
+import { VoiceParticipants } from "../voice/VoiceParticipants";
+import { ChannelDialog } from "./ChannelDialog";
+import { InviteDialog } from "./InviteDialog";
+import { NicknameDialog } from "./NicknameDialog";
+import { GuildSettings } from "./GuildSettings";
+
+type Open =
+  | { kind: "invite" }
+  | { kind: "settings" }
+  | { kind: "nickname" }
+  | { kind: "leave" }
+  | { kind: "notify"; scope: "guild" | "channel"; id: string; title: string; inherits: string }
+  | { kind: "create"; channelKind: ChannelKind; parentId: string | null }
+  | { kind: "edit"; channel: GuildChannel };
+
+/** A community's channel list: its header menu, categories and channels. */
+export function GuildNav({ guild }: { guild: Guild }) {
+  const me = useMe();
+  const view = useLive((s) => s.view);
+  const paneVisible = usePaneVisible();
+  const [menu, setMenu] = useState(false);
+  const [open, setOpen] = useState<Open | null>(null);
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const manage = has(guild.permissions, "MANAGE_CHANNELS");
+  const owner = isOwner(guild, me?.id);
+  const close = () => setOpen(null);
+
+  // Loose channels first, then each category followed by its children (the
+  // server already sends them in this order).
+  const loose = guild.channels.filter((c) => c.kind !== "category" && !c.parent_id);
+  const categories = guild.channels.filter((c) => c.kind === "category");
+  const childrenOf = (id: string) => guild.channels.filter((c) => c.parent_id === id);
+  const activeId = paneVisible && view.kind === "channel" && view.guildId === guild.id ? view.channelId : null;
+
+  const row = (c: GuildChannel) => (
+    <ChannelRow
+      key={c.id}
+      channel={c}
+      guild={guild}
+      active={activeId === c.id}
+      onOpen={() => useLive.getState().openGuildChannel(guild.id, c.id)}
+      onEdit={canIn(c, "MANAGE_CHANNELS") ? () => setOpen({ kind: "edit", channel: c }) : undefined}
+      onNotify={() =>
+        setOpen({ kind: "notify", scope: "channel", id: c.id, title: `#${c.name} in ${guild.name}`, inherits: `Same as ${guild.name}` })
+      }
+    />
+  );
+
+  return (
+    <>
+      <div className="relative">
+        <button
+          type="button"
+          onClick={() => setMenu((m) => !m)}
+          aria-haspopup="menu"
+          aria-expanded={menu}
+          className="flex h-12 w-full items-center gap-2 border-b border-line px-4 text-left hover:bg-hover/50"
+        >
+          <span className="min-w-0 flex-1 truncate font-display text-[0.9375rem] font-semibold tracking-tight">
+            {guild.name}
+          </span>
+          <ChevronDown className={clsx("size-4 shrink-0 text-muted transition-transform", menu && "rotate-180")} />
+        </button>
+        {menu && (
+          <Menu onClose={() => setMenu(false)}>
+            {has(guild.permissions, "CREATE_INVITE") && (
+              <MenuItem icon={UserPlus} label="Invite people" accent onClick={() => setOpen({ kind: "invite" })} />
+            )}
+            {canOpenSettings(guild) && (
+              <MenuItem icon={Settings} label="Community settings" onClick={() => setOpen({ kind: "settings" })} />
+            )}
+            {manage && (
+              <>
+                <MenuItem
+                  icon={Plus}
+                  label="Create channel"
+                  onClick={() => setOpen({ kind: "create", channelKind: "text", parentId: null })}
+                />
+                <MenuItem
+                  icon={FolderPlus}
+                  label="Create category"
+                  onClick={() => setOpen({ kind: "create", channelKind: "category", parentId: null })}
+                />
+              </>
+            )}
+            <MenuItem
+              icon={Bell}
+              label="Notification settings"
+              onClick={() =>
+                setOpen({ kind: "notify", scope: "guild", id: guild.id, title: guild.name, inherits: "All messages" })
+              }
+            />
+            {(has(guild.permissions, "CHANGE_NICKNAME") || owner) && (
+              <MenuItem icon={PenLine} label="Change nickname" onClick={() => setOpen({ kind: "nickname" })} />
+            )}
+            {!owner && (
+              <MenuItem icon={LogOut} label="Leave community" danger onClick={() => setOpen({ kind: "leave" })} />
+            )}
+          </Menu>
+        )}
+      </div>
+
+      <div className="flex-1 overflow-y-auto px-2 py-3">
+        {guild.channels.length === 0 && (
+          <p className="mx-1 rounded-lg border border-dashed border-line px-3 py-4 text-center text-[0.8125rem] leading-snug text-muted">
+            {manage
+              ? "No channels yet. Create one from the menu above."
+              : "There are no channels you can see here yet."}
+          </p>
+        )}
+        <ul className="flex flex-col gap-[var(--row-gap)]">{loose.map(row)}</ul>
+        {categories.map((cat) => {
+          const shut = collapsed[cat.id];
+          const kids = childrenOf(cat.id);
+          return (
+            <section key={cat.id} className="mt-4">
+              <div className="group flex items-center pr-1">
+                <button
+                  type="button"
+                  onClick={() => setCollapsed((c) => ({ ...c, [cat.id]: !shut }))}
+                  aria-expanded={!shut}
+                  className="flex min-w-0 flex-1 items-center gap-0.5 py-1 text-xs font-semibold text-faint hover:text-muted"
+                >
+                  {shut ? <ChevronRight className="size-3" /> : <ChevronDown className="size-3" />}
+                  <span className="truncate">{cat.name}</span>
+                </button>
+                {canIn(cat, "MANAGE_CHANNELS") && (
+                  <>
+                    <Tooltip label="Edit category">
+                      <button
+                        type="button"
+                        aria-label={`Edit category ${cat.name}`}
+                        onClick={() => setOpen({ kind: "edit", channel: cat })}
+                        className="grid size-5 place-items-center rounded text-faint opacity-0 group-hover:opacity-100 hover:text-fg focus-visible:opacity-100"
+                      >
+                        <Settings className="size-3.5" />
+                      </button>
+                    </Tooltip>
+                    <Tooltip label="Create channel">
+                      <button
+                        type="button"
+                        aria-label={`Create channel in ${cat.name}`}
+                        onClick={() => setOpen({ kind: "create", channelKind: "text", parentId: cat.id })}
+                        className="grid size-5 place-items-center rounded text-faint hover:text-fg"
+                      >
+                        <Plus className="size-4" />
+                      </button>
+                    </Tooltip>
+                  </>
+                )}
+              </div>
+              {!shut && <ul className="flex flex-col gap-[var(--row-gap)]">{kids.map(row)}</ul>}
+              {/* Collapsed categories still show the open channel, like most chat apps. */}
+              {shut && <ul>{kids.filter((c) => c.id === activeId).map(row)}</ul>}
+            </section>
+          );
+        })}
+      </div>
+
+      {open?.kind === "invite" && <InviteDialog guild={guild} onClose={close} />}
+      {open?.kind === "notify" && (
+        <NotificationDialog scope={open.scope} id={open.id} title={open.title} inherits={open.inherits} onClose={close} />
+      )}
+      {open?.kind === "settings" && <GuildSettings guildId={guild.id} onClose={close} />}
+      {open?.kind === "nickname" && <NicknameDialog guild={guild} onClose={close} />}
+      {open?.kind === "create" && (
+        <ChannelDialog guild={guild} create={{ kind: open.channelKind, parentId: open.parentId }} onClose={close} />
+      )}
+      {open?.kind === "edit" && <ChannelDialog guild={guild} channel={open.channel} onClose={close} />}
+      {open?.kind === "leave" && (
+        <ConfirmDialog
+          title={`Leave ${guild.name}?`}
+          body="You won't see its channels any more. You'll need a new invite to come back."
+          action="Leave community"
+          onClose={close}
+          onConfirm={async () => {
+            const undo = expectDeparture(guild.id);
+            try {
+              await api.leaveGuild(guild.id);
+            } catch (e) {
+              undo();
+              throw e;
+            }
+            useLive.getState().dropGuild(guild.id);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function ChannelRow({
+  channel: c,
+  guild,
+  active,
+  onOpen,
+  onEdit,
+  onNotify,
+}: {
+  channel: GuildChannel;
+  guild: Guild;
+  active: boolean;
+  onOpen: () => void;
+  onEdit?: () => void;
+  onNotify: () => void;
+}) {
+  const notif = useLive((s) => s.notif);
+  const badge = channelBadge(c, notif);
+  const unread = badge.unread && !active;
+  const pings = active ? 0 : badge.pings;
+  const ov = findOverride(notif, "channel", c.id);
+  const silenced = isMuted(ov) || ov?.level === "nothing";
+  const voice = c.kind === "voice";
+  const Icon = voice ? Volume2 : Hash;
+  const joined = useVoice((s) => s.channelId === c.id && s.status !== "idle");
+  const busy = useVoice((s) => s.status === "joining");
+  const canJoin = canIn(c, "CONNECT");
+  const button = (
+    <button
+      type="button"
+      onClick={voice ? () => (joined || busy ? undefined : void joinChannel(c)) : onOpen}
+      aria-disabled={(voice && !canJoin) || undefined}
+      aria-current={active || joined ? "page" : undefined}
+      aria-label={
+        voice
+          ? `${c.name} (voice channel, ${joined ? "connected" : canJoin ? "click to join" : "you can't join"})`
+          : `${c.name}${pings ? `, ${pings} mentions` : unread ? ", unread messages" : ""}`
+      }
+      className={clsx(
+        "flex w-full min-w-0 items-center gap-1.5 rounded-md py-1.5 pr-14 pl-2 text-left text-[0.9375rem] transition-colors",
+        voice
+          ? joined
+            ? "text-ok hover:bg-hover/60"
+            : canJoin
+              ? "text-muted hover:bg-hover/60 hover:text-fg"
+              : "cursor-not-allowed text-faint"
+          : active
+            ? "bg-hover text-fg"
+            : unread
+              ? "font-semibold text-fg hover:bg-hover/60"
+              : "text-muted hover:bg-hover/60 hover:text-fg",
+      )}
+    >
+      <Icon className="size-[1.125rem] shrink-0 text-faint" />
+      <span className="truncate">{c.name}</span>
+      {!voice && silenced && <BellOff aria-label="Muted" className="size-3.5 shrink-0 text-faint" />}
+      <span className="flex-1" />
+      <PingBadge count={pings} />
+    </button>
+  );
+  return (
+    <li>
+      <div className="group relative">
+      {unread && <span aria-hidden className="absolute top-1/2 -left-2 h-2 w-1 -translate-y-1/2 rounded-r-full bg-fg" />}
+      {voice ? (
+        canJoin ? (
+          button
+        ) : (
+          <Tooltip label="You don't have permission to join this voice channel" side="right" className="flex w-full">
+            {button}
+          </Tooltip>
+        )
+      ) : (
+        button
+      )}
+      {!voice && (
+        <button
+          type="button"
+          aria-label={`Notification settings for ${c.name}`}
+          onClick={onNotify}
+          className={clsx(
+            "absolute top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded bg-panel/80 text-faint hover:text-fg focus-visible:opacity-100",
+            onEdit ? "right-8" : "right-1.5",
+            "opacity-0 group-hover:opacity-100",
+          )}
+        >
+          <Bell className="size-3.5" />
+        </button>
+      )}
+      {onEdit && (
+        <button
+          type="button"
+          aria-label={`Edit ${c.name}`}
+          onClick={onEdit}
+          className={clsx(
+            "absolute top-1/2 right-1.5 grid size-6 -translate-y-1/2 place-items-center rounded text-faint hover:text-fg focus-visible:opacity-100",
+            active ? "opacity-100" : "opacity-0 group-hover:opacity-100",
+          )}
+        >
+          <Settings className="size-3.5" />
+        </button>
+      )}
+      </div>
+      {voice && <VoiceParticipants guild={guild} channel={c} />}
+    </li>
+  );
+}
+
+function Menu({ onClose, children }: { onClose: () => void; children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) onClose();
+    };
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    // Defer so the click that opened it doesn't close it.
+    const t = setTimeout(() => document.addEventListener("mousedown", onDown));
+    window.addEventListener("keydown", onKey);
+    ref.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [onClose]);
+  return (
+    <div
+      ref={ref}
+      role="menu"
+      onClick={onClose}
+      className="pop-in absolute inset-x-2 top-[3.25rem] z-30 rounded-lg bg-raised p-1.5 shadow-xl shadow-black/30 ring-1 ring-line"
+    >
+      {children}
+    </div>
+  );
+}
+
+function MenuItem({
+  icon: Icon,
+  label,
+  onClick,
+  accent,
+  danger,
+}: {
+  icon: LucideIcon;
+  label: string;
+  onClick: () => void;
+  accent?: boolean;
+  danger?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      onClick={onClick}
+      className={clsx(
+        "flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-2 text-left text-sm font-medium",
+        danger ? "text-dnd hover:bg-dnd hover:text-white" : accent ? "text-accent hover:bg-accent hover:text-on-accent" : "text-muted hover:bg-hover hover:text-fg",
+      )}
+    >
+      {label}
+      <Icon className="size-4" />
+    </button>
+  );
+}
