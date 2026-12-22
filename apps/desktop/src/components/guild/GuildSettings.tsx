@@ -49,7 +49,7 @@ import { RoleIconEditor } from "./RoleIconEditor";
 import { GuildIcon } from "./GuildIcon";
 import { describeInvite, inviteLink, Select } from "./InviteDialog";
 
-type Section = "overview" | "roles" | "members" | "channels" | "invites" | "bans";
+type Section = "overview" | "roles" | "members" | "channels" | "expressions" | "invites" | "bans";
 import { TemplateForm } from "./TemplateForm";
 
 const IMAGE_MAX = 8 * 1024 * 1024;

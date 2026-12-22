@@ -23,10 +23,19 @@ const SHOWN: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 
 pub fn handle(ctx: UriSchemeContext<'_, tauri::Wry>, req: Request<Vec<u8>>, responder: UriSchemeResponder) {
     let app = ctx.app_handle().clone();
-    let path = req.uri().path().trim_start_matches('/').to_string();
+    let path = decode_path(req.uri().path());
     tauri::async_runtime::spawn(async move {
-        responder.respond(serve(&app, &path).await);
+        responder.respond(match path {
+            Some(path) => serve(&app, &path).await,
+            None => status(StatusCode::NOT_FOUND),
+        });
     });
+}
+
+/// `convertFileSrc` percent-encodes the whole path, slashes included
+/// (`art%2F<id>`), so undo that once before looking at its parts.
+fn decode_path(raw: &str) -> Option<String> {
+    echo_shared::pct::decode(raw.trim_start_matches('/'))
 }
 
 async fn serve(app: &tauri::AppHandle, path: &str) -> Response<Vec<u8>> {
@@ -145,4 +154,17 @@ async fn fetch_cover(id: &str) -> Result<Vec<u8>, String> {
         return Err("picture too big".into());
     }
     Ok(bytes.to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_path;
+
+    #[test]
+    fn undoes_convert_file_src() {
+        assert_eq!(decode_path("/art%2Fab67616d").as_deref(), Some("art/ab67616d"));
+        assert_eq!(decode_path("/embed%2F42").as_deref(), Some("embed/42"));
+        // The file name keeps its own layer of encoding for `serve` to undo.
+        assert_eq!(decode_path("/42%2Fmy%2520cat.png").as_deref(), Some("42/my%20cat.png"));
+    }
 }

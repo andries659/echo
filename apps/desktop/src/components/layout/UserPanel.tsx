@@ -1,8 +1,8 @@
-import { Headphones, HeadphoneOff, Mic, MicOff, Settings } from "lucide-react";
+import { Headphones, HeadphoneOff, Mic, MicOff, Music, Settings } from "lucide-react";
 import { useRef, useState } from "react";
 import { displayName, useMe } from "../../stores/auth";
 import { useLive } from "../../stores/live";
-import { PRESENCE_LABEL, usePresence } from "../../stores/presence";
+import { PRESENCE_LABEL, useActivity, usePresence } from "../../stores/presence";
 import { setSelfDeafen, setSelfMute } from "../../lib/voice/engine";
 import { useUi } from "../../stores/ui";
 import { useVoice } from "../../stores/voice";
@@ -28,7 +28,9 @@ export function UserPanel() {
   const vs = useVoiceStates((s) => (me ? s.byUser[me.id] : undefined));
   const deaf = Boolean(vs?.self_deafen);
   const muted = Boolean(vs?.self_mute) || deaf;
+  const activity = useActivity(me?.id ?? "");
   if (!me) return null;
+  const song = activity ? [activity.title, activity.subtitle].filter(Boolean).join(" · ") : null;
   const linked = live === "connected";
   const status =
     me.status_emoji || me.status_text
@@ -52,8 +54,14 @@ export function UserPanel() {
           <span className="block truncate text-sm font-semibold">
             {displayName(me)}
           </span>
-          <span className="block truncate text-xs text-muted">
-            {status ?? `@${me.username}`}
+          <span
+            className="block truncate text-xs text-muted"
+            title={activity ? `Listening to ${activity.name}: ${song}` : undefined}
+          >
+            {activity && (
+              <Music aria-label={`Listening to ${activity.name}: `} className="mr-1 -mt-0.5 inline size-3" />
+            )}
+            {activity ? (status ? `| ${status}` : song) : (status ?? `@${me.username}`)}
           </span>
         </span>
       </button>
