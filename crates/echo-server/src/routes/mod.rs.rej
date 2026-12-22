@@ -1,0 +1,9 @@
+diff a/crates/echo-server/src/routes/mod.rs b/crates/echo-server/src/routes/mod.rs	(rejected hunks)
+@@ -27,6 +28,7 @@ pub fn router() -> Router<AppState> {
+         .merge(relationships::router())
+         .merge(channels::router())
+         .merge(guilds::router())
++        .merge(expressions::router())
+         .merge(media::router())
+         .merge(attachments::router())
+         .merge(embeds::router())

@@ -135,8 +135,19 @@ pub fn optional_text(
 pub fn status_emoji(input: &str) -> Result<Option<String>, ValidationError> {
     let v = optional_text(input, "status_emoji", 16)?;
     if let Some(e) = &v {
-        if e.chars().any(|c| c.is_ascii_alphanumeric()) {
+        if !plain_emoji(e) {
             return Err(err("status_emoji", "Pick an emoji."));
+        }
+    }
+    Ok(v)
+}
+
+/// A role's icon emoji: like a status emoji, one short emoji sequence. Empty means none.
+pub fn role_icon_emoji(input: &str) -> Result<Option<String>, ValidationError> {
+    let v = optional_text(input, "icon_emoji", 16)?;
+    if let Some(e) = &v {
+        if !plain_emoji(e) {
+            return Err(err("icon_emoji", "Pick an emoji."));
         }
     }
     Ok(v)
@@ -172,15 +183,92 @@ pub fn filename(input: &str) -> Result<String, ValidationError> {
 
 /// A reaction emoji: short, and made of symbols and pictographs, not letters,
 /// digits, spaces or control characters, so it can't be used to smuggle text.
+///
+/// Also accepted: a community's own emoji, written `<:name:id>` (whether it
+/// exists is for the caller to check).
 pub fn emoji(input: &str) -> Result<String, ValidationError> {
     let e = input.trim();
-    let bad = e.is_empty()
-        || e.len() > 32
-        || e.chars().any(|c| c.is_control() || c.is_whitespace() || c.is_ascii_alphanumeric());
+    if custom_emoji_ref(e).is_some() {
+        return Ok(e.to_string());
+    }
+    // Long enough for the longest sequences (a kiss between two people with skin tones is 35 bytes).
+    let bad = e.is_empty() || e.len() > 64 || e.chars().any(|c| c.is_control() || c.is_whitespace()) || !plain_emoji(e);
     if bad {
         return Err(err("emoji", "That isn't an emoji."));
     }
     Ok(e.to_string())
+}
+
+/// No letters or digits, except the digit, `#` or `*` of a keycap (`1️⃣`).
+fn plain_emoji(e: &str) -> bool {
+    let keycap = e.contains('\u{20E3}');
+    e.chars().all(|c| !c.is_ascii_alphanumeric() || (keycap && c.is_ascii_digit()))
+        && (!e.contains('#') && !e.contains('*') || keycap)
+}
+
+/// `<:name:id>`: a community emoji used in text or as a reaction.
+pub fn custom_emoji_ref(s: &str) -> Option<(&str, i64)> {
+    let inner = s.strip_prefix("<:")?.strip_suffix('>')?;
+    let (name, id) = inner.rsplit_once(':')?;
+    if !expression_name_ok(name) || id.is_empty() || id.len() > 19 || !id.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some((name, id.parse().ok().filter(|n| *n > 0)?))
+}
+
+/// Every `<:name:id>` in `text`, as `(start, end, name, id)` byte ranges.
+pub fn custom_emoji_tokens(text: &str) -> Vec<(usize, usize, &str, i64)> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(off) = text[from..].find("<:") {
+        let start = from + off;
+        // A token is short: look only a little way for its closing `>`.
+        let window_end = text[start..].char_indices().nth(64).map_or(text.len(), |(i, _)| start + i);
+        match text[start..window_end].find('>') {
+            Some(close) => {
+                let end = start + close + 1;
+                if let Some((name, id)) = custom_emoji_ref(&text[start..end]) {
+                    out.push((start, end, name, id));
+                    from = end;
+                    continue;
+                }
+                from = start + 2;
+            }
+            None => from = start + 2,
+        }
+    }
+    out
+}
+
+pub const EXPRESSION_NAME_MIN: usize = 2;
+pub const EXPRESSION_NAME_MAX: usize = 32;
+pub const STICKER_DESCRIPTION_MAX: usize = 100;
+
+fn expression_name_ok(n: &str) -> bool {
+    (EXPRESSION_NAME_MIN..=EXPRESSION_NAME_MAX).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+/// The name of a community emoji or sticker: letters, digits and underscores,
+/// so it can be typed as `:name:`.
+pub fn expression_name(input: &str, field: &'static str) -> Result<String, ValidationError> {
+    let n = input.trim();
+    if !expression_name_ok(n) {
+        return Err(err(
+            field,
+            format!("Names are {EXPRESSION_NAME_MIN} to {EXPRESSION_NAME_MAX} letters, digits or underscores."),
+        ));
+    }
+    Ok(n.to_string())
+}
+
+/// A sticker's optional description (plain text, one line).
+pub fn sticker_description(input: &str) -> Result<String, ValidationError> {
+    let t: String = input.chars().filter(|c| !c.is_control()).collect();
+    let t = t.trim();
+    if t.chars().count() > STICKER_DESCRIPTION_MAX {
+        return Err(err("description", format!("Descriptions can be up to {STICKER_DESCRIPTION_MAX} characters.")));
+    }
+    Ok(t.to_string())
 }
 
 /// Message text: surrounding blank lines trimmed, newlines and tabs kept,
@@ -349,6 +437,42 @@ pub fn search_terms(input: &str) -> Result<Vec<String>, ValidationError> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn every_kind_of_emoji_is_accepted() {
+        for e in [
+            "😀", "❤️", "👍🏽", "🇿🇦", "1️⃣", "#️⃣", "*️⃣", "👨‍👩‍👧‍👦", "🧑🏽‍❤️‍💋‍🧑🏿", "🏴󠁧󠁢󠁥󠁮󠁧󠁿", "©️", "™️",
+        ] {
+            assert!(super::emoji(e).is_ok(), "{e} should be accepted");
+            assert!(super::status_emoji(e).is_ok(), "{e} should be a valid status emoji");
+        }
+        for bad in ["a", "1", "#", "*", "lol", "😀 😀", "", "<:x:1>x", &"😀".repeat(20)] {
+            assert!(super::emoji(bad).is_err(), "{bad:?} should be refused");
+        }
+    }
+
+    #[test]
+    fn emoji_tokens_are_found_in_text() {
+        let t = "hi <:cat_a:12> and <:no:x> <:dog_b:34><:cat_a:12> <: <:ünï:5>";
+        let f: Vec<_> = super::custom_emoji_tokens(t).into_iter().map(|(_, _, n, i)| (n, i)).collect();
+        assert_eq!(f, vec![("cat_a", 12), ("dog_b", 34), ("cat_a", 12)]);
+        let (s, e, ..) = super::custom_emoji_tokens(t)[0];
+        assert_eq!(&t[s..e], "<:cat_a:12>");
+        assert!(super::custom_emoji_tokens("").is_empty());
+    }
+
+    #[test]
+    fn community_emoji_references() {
+        assert_eq!(super::custom_emoji_ref("<:party_cat:12345>"), Some(("party_cat", 12345)));
+        assert!(super::emoji("<:party_cat:12345>").is_ok());
+        for bad in ["<:a:1>", "<:bad name:1>", "<:ok:>", "<:ok:abc>", "<:ok:0>", "<ok:1>", "<:ok:1", "<:ok:99999999999999999999>", "<::1>"] {
+            assert!(super::custom_emoji_ref(bad).is_none(), "{bad}");
+        }
+        assert!(super::expression_name("party_cat", "name").is_ok());
+        assert!(super::expression_name("x", "name").is_err());
+        assert!(super::expression_name("no spaces", "name").is_err());
+        assert!(super::expression_name("ünï", "name").is_err());
+    }
+
     use super::*;
 
     #[test]

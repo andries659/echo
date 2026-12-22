@@ -1,6 +1,6 @@
 import { appActive } from "../../lib/notifier";
 import clsx from "clsx";
-import { AlertCircle, CornerUpLeft, FileText, Paperclip, Pencil, RotateCw, SendHorizontal, SmilePlus, Trash2, X } from "lucide-react";
+import { AlertCircle, CornerUpLeft, FileText, Paperclip, Pencil, RotateCw, SendHorizontal, Smile, SmilePlus, Trash2, X } from "lucide-react";
 import {
   forwardRef,
   Fragment,
@@ -17,7 +17,7 @@ import {
 import { IpcError } from "../../lib/ipc";
 import { useCoarse, usePaneVisible } from "../../lib/media";
 import { activeQuery, detokenize, pingsMe, tokenize, withTyped, type Candidate } from "../../lib/mentions";
-import { MESSAGE_MAX, type DmChannel, type ReplyRef } from "../../lib/types";
+import { MESSAGE_MAX, type DmChannel, type GuildEmoji, type ReplyRef } from "../../lib/types";
 import { useMe } from "../../stores/auth";
 import { nameOf, typingIn, useLive, type ChatItem } from "../../stores/live";
 import { toast } from "../../stores/toast";
@@ -29,7 +29,12 @@ import { AttachmentList } from "./Attachments";
 import { EmbedList } from "./Embeds";
 import { MessageText } from "./MessageText";
 import { useUploads } from "./useUploads";
-import { EmojiPicker, ReactionBar } from "./Reactions";
+import { CustomEmoji } from "./CustomEmoji";
+import { MemberRoleIcon } from "../guild/RoleIcon";
+import { EmojiPicker, StickerImage } from "./EmojiPicker";
+import { ReactionBar } from "./Reactions";
+import { useAllEmoji } from "../../lib/useEmoji";
+import { detokenizeEmoji, emojiRef, tokenizeEmoji, expandShortcodes, activeShortcode, loadEmoji, searchEmoji, parseCustom, type EmojiData } from "../../lib/emoji";
 import { useMentionPool } from "./useMentionPool";
 import { ProfileTrigger } from "../profile/ProfilePopover";
 
@@ -365,7 +370,7 @@ function MessageRow({
             {clockFmt.format(time)}
           </time>
         ) : (
-          <ProfileTrigger userId={author.id} className="rounded-full">
+          <ProfileTrigger userId={author.id} guildId={target.guildId} className="rounded-full">
             <Avatar user={author} size={40} />
           </ProfileTrigger>
         )}
@@ -374,9 +379,10 @@ function MessageRow({
         {m.reply_to && <ReplyPreview reply={m.reply_to} guildId={target.guildId} />}
         {!grouped && (
           <p className="flex items-baseline gap-2">
-            <ProfileTrigger userId={author.id} className="rounded font-semibold hover:underline">
+            <ProfileTrigger userId={author.id} guildId={target.guildId} className="rounded font-semibold hover:underline">
               {nameOf(author)}
             </ProfileTrigger>
+            {target.guildId && <MemberRoleIcon guildId={target.guildId} userId={author.id} className="self-center text-sm" />}
             <time dateTime={new Date(time).toISOString()} title={fullFmt.format(time)} className="text-xs text-faint">
               {m.pending
                 ? "Sending…"
@@ -388,7 +394,7 @@ function MessageRow({
           <EditBox m={m} target={target} onDone={() => setEditing(false)} />
         ) : (
           <p className={clsx("selectable leading-relaxed break-words whitespace-pre-wrap", !m.content && "hidden")}>
-            <MessageText text={m.content} guildId={target.guildId} />
+            <MessageText text={m.content} guildId={target.guildId} emojis={m.emojis} />
             {m.edited_at && (
               <span title={`Edited ${fullFmt.format(m.edited_at)}`} className="ml-1.5 text-[0.6875rem] text-faint">
                 (edited)
@@ -397,9 +403,14 @@ function MessageRow({
           </p>
         )}
         {!editing && !!m.attachments?.length && <AttachmentList attachments={m.attachments} />}
+        {!editing && m.sticker && (
+          <div className="mt-1 size-36">
+            <StickerImage url={m.sticker.image_url} name={m.sticker.name} />
+          </div>
+        )}
         {!editing && !!m.embeds?.length && <EmbedList embeds={m.embeds} />}
         {real && !!m.reactions?.length && (
-          <ReactionBar channelId={channelId} messageId={m.id} reactions={m.reactions} canReact={target.canReact} />
+          <ReactionBar channelId={channelId} messageId={m.id} reactions={m.reactions} canReact={target.canReact} guildId={target.guildId} emojis={m.emojis} />
         )}
         {m.pending === "failed" && (
           <p role="alert" className="mt-1 flex flex-wrap items-center gap-2 text-sm text-dnd">
@@ -460,6 +471,8 @@ function MessageRow({
               {picker && (
                 <EmojiPicker
                   anchor={pickerBtn.current}
+                  guildId={target.guildId}
+                  custom
                   onPick={(e) => {
                     setPicker(false);
                     setTapped(false);
@@ -568,7 +581,11 @@ function EditBox({ m, target, onDone }: { m: ChatItem; target: ChatTarget; onDon
   const pool = useMentionPool(target);
   // Show mentions the way they're typed; they turn back into tokens on save.
   const initial = useRef<{ text: string; picks: Candidate[] } | null>(null);
-  initial.current ??= detokenize(m.content, pool);
+  const guildEmoji = useAllEmoji(target.guildId);
+  initial.current ??= (() => {
+    const d = detokenize(m.content, pool);
+    return { ...d, text: detokenizeEmoji(d.text, guildEmoji) };
+  })();
   const picks = useRef<Candidate[]>(initial.current.picks);
   const [text, setText] = useState(initial.current.text);
   const [busy, setBusy] = useState(false);
@@ -584,7 +601,7 @@ function EditBox({ m, target, onDone }: { m: ChatItem; target: ChatTarget; onDon
   }, []);
 
   const save = async () => {
-    const content = tokenize(text.trim(), withTyped(text, picks.current, pool));
+    const content = tokenizeEmoji(tokenize(text.trim(), withTyped(text, picks.current, pool)), guildEmoji);
     if (content === m.content) return onDone();
     if (!content) return setError("A message can't be empty. Delete it instead.");
     setBusy(true);
@@ -703,6 +720,23 @@ function Composer({
   }, [text]);
   const [active, setActive] = useState(0);
   const [dismissed, setDismissed] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const emojiBtn = useRef<HTMLButtonElement>(null);
+  const guildEmoji = useAllEmoji(dm.guildId);
+  const guildMap = useLive((s) => s.guilds);
+  // Which community each emoji is from, shown next to it in the `:name` list.
+  const emojiFrom = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const g of Object.values(guildMap)) for (const e of g.emojis ?? []) m.set(e.id, g.name);
+    return m;
+  }, [guildMap]);
+  const [emojiData, setEmojiData] = useState<EmojiData | null>(null);
+  // The emoji list is big, so it is only fetched once someone types a `:word`.
+  const wantsEmoji = /:[A-Za-z0-9_+-]{2}/.test(text);
+  useEffect(() => {
+    if (!wantsEmoji || emojiData) return;
+    loadEmoji().then(setEmojiData, (e) => toast.error(`Couldn't load the emoji list: ${e instanceof Error ? e.message : String(e)}`));
+  }, [wantsEmoji, emojiData]);
 
   const coarse = useCoarse();
   const editingAny = useLive((s) => s.editing !== null);
@@ -730,8 +764,44 @@ function Composer({
       })
       .slice(0, 8);
   }, [q, pool]);
-  const open = options.length > 0;
-  const shown = Math.min(active, Math.max(options.length - 1, 0));
+  // `:smi` offers matching emoji, community ones first. Mentions win when both could apply.
+  const sq = q || dismissed ? null : activeShortcode(text, caret);
+  const emojiOptions = useMemo(() => {
+    if (!sq) return [];
+    const needle = sq.query.toLowerCase();
+    const mine = guildEmoji
+      .filter((e) => e.name.toLowerCase().includes(needle))
+      .sort((a, b) => Number(!a.name.toLowerCase().startsWith(needle)) - Number(!b.name.toLowerCase().startsWith(needle)))
+      .map((e) => ({ key: e.id, name: e.name, insert: emojiRef(e, guildEmoji), custom: e as GuildEmoji | undefined, char: "", from: emojiFrom.get(e.id) }));
+    const uni = emojiData
+      ? searchEmoji(emojiData, needle, 8).map((e) => ({
+          key: e.char,
+          name: e.shortcodes[0] ?? e.label,
+          insert: e.char,
+          custom: undefined as GuildEmoji | undefined,
+          char: e.char,
+          from: undefined as string | undefined,
+        }))
+      : [];
+    return [...mine, ...uni].slice(0, 8);
+  }, [sq, guildEmoji, emojiData, emojiFrom]);
+  const emojiMode = emojiOptions.length > 0;
+  const open = options.length > 0 || emojiMode;
+  const count = emojiMode ? emojiOptions.length : options.length;
+  const shown = Math.min(active, Math.max(count - 1, 0));
+
+  const insertAtCaret = (insert: string, replaceFrom?: number) => {
+    const from = replaceFrom ?? ref.current?.selectionStart ?? text.length;
+    const to = replaceFrom === undefined ? (ref.current?.selectionEnd ?? from) : caret;
+    const next = `${text.slice(0, from)}${insert} ${text.slice(to)}`;
+    setText(next);
+    const pos = from + insert.length + 1;
+    setCaret(pos);
+    pendingCaret.current = pos;
+  };
+  const pickEmojiOption = (o: (typeof emojiOptions)[number]) => {
+    if (sq) insertAtCaret(o.insert, sq.start);
+  };
 
   const pick = (c: Candidate) => {
     if (!q) return;
@@ -748,7 +818,9 @@ function Composer({
   const send = () => {
     const trimmed = text.trim();
     if ((!trimmed && uploads.ready.length === 0) || over || uploads.uploading) return;
-    const content = trimmed ? tokenize(trimmed, withTyped(trimmed, picks.current, pool)) : "";
+    let content = trimmed ? tokenize(trimmed, withTyped(trimmed, picks.current, pool)) : "";
+    content = tokenizeEmoji(content, guildEmoji);
+    if (emojiData) content = expandShortcodes(content, emojiData);
     const reply: ReplyRef | undefined = replyTo
       ? { id: replyTo.id, author: replyTo.author, content: replyTo.content.slice(0, 140), deleted: false }
       : undefined;
@@ -794,13 +866,34 @@ function Composer({
       {open && (
         <ul
           role="listbox"
-          aria-label={q?.trigger === "#" ? "Channels" : "People and roles"}
+          aria-label={emojiMode ? "Emoji" : q?.trigger === "#" ? "Channels" : "People and roles"}
           className={clsx(
             "pop-in absolute bottom-full z-20 mb-1 max-h-64 overflow-y-auto rounded-xl bg-raised p-1 shadow-xl ring-1 ring-line",
             coarse ? "inset-x-2" : "inset-x-4",
           )}
         >
-          {options.map((c, i) => (
+          {emojiMode &&
+            emojiOptions.map((o, i) => (
+              <li key={o.key} role="option" aria-selected={i === shown}>
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.preventDefault()}
+                  onClick={() => pickEmojiOption(o)}
+                  onMouseEnter={() => setActive(i)}
+                  className={clsx(
+                    "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left",
+                    i === shown ? "bg-hover" : "hover:bg-hover/60",
+                  )}
+                >
+                  <span className="grid size-6 shrink-0 place-items-center text-lg">
+                    {o.custom ? <CustomEmoji name={o.custom.name} id={o.custom.id} emojis={guildEmoji} /> : o.char}
+                  </span>
+                  <span className="truncate font-medium">:{o.name}:</span>
+                  {o.from && <span className="ml-auto shrink-0 truncate pl-3 text-xs text-faint">{o.from}</span>}
+                </button>
+              </li>
+            ))}
+          {!emojiMode && options.map((c, i) => (
             <li key={c.token} role="option" aria-selected={i === shown}>
               <button
                 type="button"
@@ -935,12 +1028,13 @@ function Composer({
               if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                 e.preventDefault();
                 const step = e.key === "ArrowDown" ? 1 : -1;
-                setActive((shown + step + options.length) % options.length);
+                setActive((shown + step + count) % count);
                 return;
               }
               if (e.key === "Enter" || e.key === "Tab") {
                 e.preventDefault();
-                pick(options[shown]);
+                if (emojiMode) pickEmojiOption(emojiOptions[shown]);
+                else pick(options[shown]);
                 return;
               }
               if (e.key === "Escape") {
@@ -970,6 +1064,47 @@ function Composer({
           }}
           className="max-h-60 min-w-0 flex-1 bg-transparent py-3"
         />
+        {blocked === null && (
+          <>
+            <button
+              ref={emojiBtn}
+              type="button"
+              aria-label="Pick an emoji"
+              title="Emoji"
+              aria-expanded={pickerOpen}
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={() => setPickerOpen((v) => !v)}
+              className="mb-1 grid size-10 shrink-0 place-items-center rounded-lg text-muted hover:text-fg"
+            >
+              <Smile className="size-5" />
+            </button>
+            {pickerOpen && (
+              <EmojiPicker
+                anchor={emojiBtn.current}
+                guildId={dm.guildId}
+                custom
+                onPick={(token) => {
+                  const c = parseCustom(token);
+                  const e = c && guildEmoji.find((x) => x.id === c.id);
+                  insertAtCaret(e ? emojiRef(e, guildEmoji) : token);
+                  setPickerOpen(false);
+                }}
+                onSticker={(st) => {
+                  setPickerOpen(false);
+                  const reply: ReplyRef | undefined = replyTo
+                    ? { id: replyTo.id, author: replyTo.author, content: replyTo.content.slice(0, 140), deleted: false }
+                    : undefined;
+                  useLive.getState().send(dm.id, "", reply, [], { id: st.id, name: st.name, image_url: st.image_url });
+                  onCancelReply();
+                }}
+                onClose={() => {
+                  setPickerOpen(false);
+                  ref.current?.focus();
+                }}
+              />
+            )}
+          </>
+        )}
         {coarse && (
           <button
             type="button"

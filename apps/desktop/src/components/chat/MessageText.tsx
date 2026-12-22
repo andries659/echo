@@ -1,23 +1,47 @@
 import { Hash } from "lucide-react";
 import { memo } from "react";
+import type { GuildEmoji } from "../../lib/types";
 import { api, IpcError } from "../../lib/ipc";
 import { linkify } from "../../lib/links";
 import { toast } from "../../stores/toast";
-import { roleColor } from "../../lib/permissions";
+import { roleColor, roleNameStyle } from "../../lib/permissions";
 import { segments } from "../../lib/mentions";
+import { emojiOnly } from "../../lib/emoji";
+import { CustomEmoji } from "./CustomEmoji";
+import { RoleIcon } from "../guild/RoleIcon";
 import { memberName, nameOf, useLive } from "../../stores/live";
 
 const chip =
   "rounded px-1 font-medium bg-accent/15 text-accent hover:bg-accent/25 hover:underline align-baseline";
 
 /** Message text with mentions drawn as names instead of raw tokens. */
-export const MessageText = memo(function MessageText({ text, guildId }: { text: string; guildId?: string }) {
+export const MessageText = memo(function MessageText({
+  text,
+  guildId,
+  emojis,
+}: {
+  text: string;
+  guildId?: string;
+  /** Pictures for the community emoji in `text`, as the message carried them. */
+  emojis?: readonly GuildEmoji[];
+}) {
+  // A message of nothing but a few emoji is drawn large.
+  const n = emojiOnly(text);
+  const jumbo = n > 0 && n <= 10;
   return (
     <>
       {segments(text).map((s, i) => {
         switch (s.kind) {
           case "text":
-            return <Linked key={i} text={s.text} />;
+            return jumbo ? (
+              <span key={i} className="text-[2rem] leading-tight">
+                {s.text}
+              </span>
+            ) : (
+              <Linked key={i} text={s.text} />
+            );
+          case "emoji":
+            return <CustomEmoji key={i} name={s.name} id={s.id} emojis={emojis} big={jumbo} />;
           case "everyone":
             return (
               <span key={i} className={chip}>
@@ -78,7 +102,9 @@ function RoleMention({ id, guildId }: { id: string; guildId?: string }) {
   const color = roleColor(role?.color ?? null);
   return (
     <span className={chip} style={color ? { color, backgroundColor: `${color}26` } : undefined}>
-      @{role?.name ?? "deleted role"}
+      {role && <RoleIcon role={role} className="mr-0.5 align-[-0.1em] text-[0.9em]" />}
+      {/* A gradient role: the name carries it, the chip keeps the first colour. */}
+      <span style={role?.color2 ? roleNameStyle(role) : undefined}>@{role?.name ?? "deleted role"}</span>
     </span>
   );
 }

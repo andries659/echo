@@ -1,5 +1,5 @@
 import clsx from "clsx";
-import { Camera, Loader2, Trash2 } from "lucide-react";
+import { Camera, Loader2, Smile, Trash2 } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { api, IpcError, type ProfileImageKind } from "../../lib/ipc";
 import { type FieldErrors, splitError } from "../../lib/formErrors";
@@ -7,6 +7,7 @@ import type { SelfUser, UpdateProfileRequest } from "../../lib/types";
 import { displayName, useMe } from "../../stores/auth";
 import { toast } from "../../stores/toast";
 import { Avatar, Banner } from "../ui/Avatar";
+import { EmojiPicker } from "../chat/EmojiPicker";
 import { Button, Field, FormError } from "../ui/Field";
 
 const PASSWORD_MIN = 8;
@@ -60,6 +61,8 @@ function Profile({ me }: { me: SelfUser }) {
   const [formErr, setFormErr] = useState<string | null>(null);
 
   const changed = (Object.keys(draft) as (keyof typeof draft)[]).filter((k) => draft[k].trim() !== initial[k]);
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const emojiBtn = useRef<HTMLButtonElement>(null);
   const set = (k: keyof typeof draft) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
     setDraft((d) => ({ ...d, [k]: e.target.value }));
 
@@ -122,14 +125,37 @@ function Profile({ me }: { me: SelfUser }) {
             maxLength={32}
           />
         </div>
-        <div className="grid grid-cols-[5.5rem_1fr] gap-4">
-          <Field
-            label="Status emoji"
-            value={draft.status_emoji}
-            onChange={set("status_emoji")}
-            error={errs.status_emoji}
-            placeholder="🎧"
-          />
+        <div className="grid grid-cols-[9rem_1fr] gap-4">
+          <div className="flex items-start gap-1">
+            <Field
+              label="Status emoji"
+              value={draft.status_emoji}
+              onChange={set("status_emoji")}
+              error={errs.status_emoji}
+              placeholder="🎧"
+              className="min-w-0 flex-1"
+            />
+            <button
+              ref={emojiBtn}
+              type="button"
+              aria-label="Pick a status emoji"
+              title="Pick an emoji"
+              onClick={() => setEmojiOpen((v) => !v)}
+              className="mt-[1.625rem] grid size-10 shrink-0 place-items-center rounded-lg text-muted ring-1 ring-line hover:text-fg"
+            >
+              <Smile className="size-5" />
+            </button>
+            {emojiOpen && (
+              <EmojiPicker
+                anchor={emojiBtn.current}
+                onPick={(emoji) => {
+                  setDraft((d) => ({ ...d, status_emoji: emoji }));
+                  setEmojiOpen(false);
+                }}
+                onClose={() => setEmojiOpen(false)}
+              />
+            )}
+          </div>
           <Field
             label="Status"
             value={draft.status_text}

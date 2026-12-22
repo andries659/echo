@@ -26,6 +26,12 @@ pub enum Kind {
     Banner,
     /// A community's icon: square like an avatar.
     Icon,
+    /// A community emoji: fits in 128 px, keeps its shape and transparency.
+    Emoji,
+    /// A community sticker: fits in 320 px, keeps its shape and transparency.
+    Sticker,
+    /// A role's icon: shown small beside names, fits in 128 px, keeps transparency.
+    RoleIcon,
 }
 
 impl Kind {
@@ -34,6 +40,8 @@ impl Kind {
         match self {
             Kind::Avatar | Kind::Icon => (256, 256),
             Kind::Banner => (960, 384),
+            Kind::Emoji | Kind::RoleIcon => (128, 128),
+            Kind::Sticker => (320, 320),
         }
     }
     fn field(self) -> &'static str {
@@ -41,6 +49,9 @@ impl Kind {
             Kind::Avatar => "avatar",
             Kind::Banner => "banner",
             Kind::Icon => "icon",
+            Kind::Emoji => "emoji",
+            Kind::Sticker => "sticker",
+            Kind::RoleIcon => "icon",
         }
     }
 }
@@ -92,11 +103,16 @@ pub fn process(kind: Kind, input: &[u8]) -> Result<Processed, AppError> {
     }
 
     let (w, h) = kind.size();
-    let img = img.resize_to_fill(w, h, FilterType::Lanczos3);
+    let img = if matches!(kind, Kind::Emoji | Kind::Sticker | Kind::RoleIcon) {
+        // Keep the whole picture; only shrink it to fit.
+        img.resize(w, h, FilterType::Lanczos3)
+    } else {
+        img.resize_to_fill(w, h, FilterType::Lanczos3)
+    };
     let mut bytes = Vec::new();
     // Profile pictures and icons keep transparency (lossless WebP); photos
     // without any become JPEG, which is far smaller. Banners are always JPEG.
-    let transparent = matches!(kind, Kind::Avatar | Kind::Icon)
+    let transparent = matches!(kind, Kind::Avatar | Kind::Icon | Kind::Emoji | Kind::Sticker | Kind::RoleIcon)
         && img.color().has_alpha()
         && img.to_rgba8().pixels().any(|p| p.0[3] < 255);
     let ext = if transparent {

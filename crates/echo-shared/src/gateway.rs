@@ -125,6 +125,9 @@ pub enum Event {
         message_id: Snowflake,
         user_id: Snowflake,
         emoji: String,
+        /// The picture, when `emoji` is a community's `<:name:id>`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        emoji_info: Option<crate::api::GuildEmoji>,
     },
     ReactionRemove {
         channel_id: Snowflake,

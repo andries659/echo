@@ -1,6 +1,7 @@
 import { Crown, Search } from "lucide-react";
 import { useMemo, useState } from "react";
-import { roleColor } from "../../lib/permissions";
+import { roleNameStyle, topIcon } from "../../lib/permissions";
+import { RoleIcon } from "./RoleIcon";
 import type { Guild, GuildMember, Role } from "../../lib/types";
 import { useMe } from "../../stores/auth";
 import { memberName, useLive } from "../../stores/live";
@@ -102,19 +103,21 @@ function topColored(guild: Guild, m: GuildMember): Role | undefined {
 
 function MemberRow({ guild, m, faded }: { guild: Guild; m: GuildMember; faded: boolean }) {
   const user = useLive((s) => s.users[m.user.id]) ?? m.user;
-  const color = roleColor(topColored(guild, m)?.color ?? null);
+  const nameStyle = roleNameStyle(topColored(guild, m));
   return (
     <li>
       <ProfileTrigger
         userId={user.id}
+        guildId={guild.id}
         className={`flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-hover/60 ${faded ? "opacity-50 hover:opacity-100" : ""}`}
       >
         <PresenceAvatar user={user} size={32} />
         <span className="min-w-0 flex-1 leading-tight">
           <span className="flex items-center gap-1">
-            <span className="truncate text-[0.9375rem] font-medium" style={{ color }}>
+            <span className="truncate text-[0.9375rem] font-medium" style={nameStyle}>
               {memberName(m, user)}
             </span>
+            {topIcon(guild, m.roles) && <RoleIcon role={topIcon(guild, m.roles)!} className="text-sm" />}
             {guild.owner_id === user.id && <Crown aria-label="Owner" className="size-3.5 shrink-0 text-idle" />}
           </span>
           <CustomStatus user={user} className="block truncate text-xs text-faint" />

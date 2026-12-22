@@ -459,6 +459,13 @@ pub struct Message {
     /// `MessageUpdate`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub embeds: Vec<Embed>,
+    /// A sticker sent with (or instead of) text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sticker: Option<MessageSticker>,
+    /// The pictures for every `<:name:id>` in the text and reactions, so they
+    /// show for readers who aren't in the community the emoji came from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub emojis: Vec<GuildEmoji>,
 }
 
 /// How many links in one message get a preview.
@@ -558,6 +565,10 @@ pub struct SendMessageRequest {
     /// `content` may be empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Snowflake>,
+    /// One of the community's stickers (not in direct messages). With it,
+    /// `content` may be empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sticker_id: Option<Snowflake>,
     /// Client-chosen id (≤ 64 chars) echoed back so optimistic sends can be
     /// matched up. Not stored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -633,12 +644,21 @@ pub struct Role {
     pub name: String,
     /// `0xRRGGBB`, or none.
     pub color: Option<u32>,
+    /// With `color`, makes a gradient from `color` to this. Never set without `color`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color2: Option<u32>,
     /// Higher is more senior. `@everyone` is always 0.
     pub position: i64,
     pub permissions: Permissions,
     /// Shown as its own group in the member list.
     pub hoist: bool,
     pub mentionable: bool,
+    /// An uploaded picture, `/media/<hash>.webp`. Shown beside names of members who hold the role.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_url: Option<String>,
+    /// Or a Unicode emoji. A role has at most one of the two.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_emoji: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -715,6 +735,61 @@ pub struct Guild {
     pub my_roles: Vec<Snowflake>,
     pub nickname: Option<String>,
     pub joined_at: i64,
+    /// The community's own emoji, oldest first.
+    #[serde(default)]
+    pub emojis: Vec<GuildEmoji>,
+    /// The community's stickers, oldest first.
+    #[serde(default)]
+    pub stickers: Vec<GuildSticker>,
+}
+
+/// A picture members of a community can put in messages and reactions as `<:name:id>`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GuildEmoji {
+    pub id: Snowflake,
+    pub name: String,
+    /// `/media/<key>`: public, like profile pictures (the key is a hash).
+    pub image_url: String,
+}
+
+/// A larger picture sent as a message of its own.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GuildSticker {
+    pub id: Snowflake,
+    pub name: String,
+    pub description: String,
+    pub image_url: String,
+}
+
+/// The sticker on a message. A copy kept with the message, so it still shows
+/// after the community removes the sticker.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MessageSticker {
+    pub id: Snowflake,
+    pub name: String,
+    pub image_url: String,
+}
+
+/// How many of each a community can have.
+pub const EMOJIS_PER_GUILD_MAX: usize = 50;
+pub const STICKERS_PER_GUILD_MAX: usize = 15;
+/// Largest file accepted for each, in bytes (they're re-encoded smaller).
+pub const EMOJI_UPLOAD_MAX: usize = 512 * 1024;
+pub const STICKER_UPLOAD_MAX: usize = 2 * 1024 * 1024;
+
+/// `PATCH /guilds/{id}/emojis/{id}`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RenameEmojiRequest {
+    pub name: String,
+}
+
+/// `PATCH /guilds/{id}/stickers/{id}`: what's given is changed.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateStickerRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -809,12 +884,18 @@ pub struct UpdateRoleRequest {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<u32>,
+    /// The end of a gradient; 0 makes the colour solid again. Needs a `color`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color2: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permissions: Option<Permissions>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hoist: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mentionable: Option<bool>,
+    /// A Unicode emoji as the role's icon (this removes an uploaded picture). An empty string removes the emoji.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_emoji: Option<String>,
 }
 
 /// One entry of `PATCH /guilds/{id}/roles`.

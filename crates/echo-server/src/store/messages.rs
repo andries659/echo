@@ -51,6 +51,8 @@ fn from_row(r: &AnyRow) -> Result<Message, sqlx::Error> {
         reactions: Vec::new(),
         attachments: Vec::new(),
         embeds: Vec::new(),
+        sticker: None,
+        emojis: Vec::new(),
         id: Snowflake(r.try_get("id")?),
         channel_id: Snowflake(r.try_get("channel_id")?),
         author: public_from_row(r, "u_")?,
@@ -72,6 +74,7 @@ pub async fn insert(
     reply_to: Option<i64>,
     mentions: &[(i64, i64)],
     files: &[i64],
+    sticker: Option<&super::expressions::StickerRow>,
 ) -> Result<Option<bool>, sqlx::Error> {
     let mut tx = db.pool.begin().await?;
     sqlx::query(
@@ -86,6 +89,9 @@ pub async fn insert(
     .execute(&mut *tx)
     .await?;
     insert_mentions(&mut tx, id, mentions).await?;
+    if let Some(s) = sticker {
+        super::expressions::set_message_sticker(&mut tx, id, s).await?;
+    }
     if !super::attachments::claim(&mut tx, files, id, author, channel_id).await? {
         // Someone else claimed one, or it was removed: send nothing.
         return Ok(None);
@@ -182,6 +188,15 @@ pub async fn hydrate(db: &Db, msgs: &mut [Message], viewer: i64) -> Result<(), s
         let (mid, e) = super::embeds::from_row(&r)?;
         msgs[by_id[&mid]].embeds.push(e);
     }
+    let rows = sqlx::query(&format!(
+        "SELECT message_id, sticker_id, name, image_key FROM message_stickers WHERE message_id IN ({ids})"
+    ))
+    .fetch_all(&db.pool)
+    .await?;
+    for r in rows {
+        let (mid, s) = super::expressions::message_sticker(&r)?;
+        msgs[by_id[&mid]].sticker = Some(s);
+    }
     // Reactions in the order they were first added.
     let rows = sqlx::query(&format!(
         "SELECT message_id, emoji, COUNT(*) AS n, MAX(CASE WHEN user_id = $1 THEN 1 ELSE 0 END) AS me, \
@@ -198,6 +213,34 @@ pub async fn hydrate(db: &Db, msgs: &mut [Message], viewer: i64) -> Result<(), s
             count: r.try_get::<i64, _>("n")? as u32,
             me: r.try_get::<i64, _>("me")? == 1,
         });
+    }
+    // The pictures of any community emoji used in the text or as reactions.
+    let mut wanted: Vec<i64> = Vec::new();
+    for m in msgs.iter() {
+        let texts = std::iter::once(m.content.as_str()).chain(m.reactions.iter().map(|r| r.emoji.as_str()));
+        for t in texts {
+            for (_, _, _, id) in echo_shared::validate::custom_emoji_tokens(t) {
+                if !wanted.contains(&id) {
+                    wanted.push(id);
+                }
+            }
+        }
+    }
+    if !wanted.is_empty() {
+        let found = super::expressions::emojis_by_ids(db, &wanted).await?;
+        for m in msgs.iter_mut() {
+            let texts: Vec<String> =
+                std::iter::once(m.content.clone()).chain(m.reactions.iter().map(|r| r.emoji.clone())).collect();
+            for t in &texts {
+                for (_, _, name, id) in echo_shared::validate::custom_emoji_tokens(t) {
+                    if let Some((_, e)) = found.iter().find(|(_, e)| e.id == id && e.name == name) {
+                        if !m.emojis.iter().any(|x| x.id.0 == id) {
+                            m.emojis.push(e.clone().into_api());
+                        }
+                    }
+                }
+            }
+        }
     }
     Ok(())
 }

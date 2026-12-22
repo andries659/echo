@@ -188,7 +188,7 @@ async fn ready_then_live_messages() {
     })
     .await;
 
-    ann.send_message(dm, "hi bob", None, None, vec![]).await.unwrap();
+    ann.send_message(dm, "hi bob", None, None, vec![], None).await.unwrap();
     next_matching(&mut rx, "message", |e| message_text(e) == Some("hi bob")).await;
 }
 
@@ -265,7 +265,7 @@ async fn network_blip_resumes_without_losing_messages() {
     let (tx, mut rx) = mpsc::unbounded_channel();
     let _gw = gateway::spawn(bob_via_proxy.clone(), sid(&bob_via_proxy).await, tx);
     next_matching(&mut rx, "ready", is_ready).await;
-    ann.send_message(dm, "before", None, None, vec![]).await.unwrap();
+    ann.send_message(dm, "before", None, None, vec![], None).await.unwrap();
     next_matching(&mut rx, "first message", |e| {
         message_text(e) == Some("before")
     })
@@ -273,7 +273,7 @@ async fn network_blip_resumes_without_losing_messages() {
 
     proxy.cut();
     // Sent while Bob is disconnected; it must arrive via resume replay.
-    ann.send_message(dm, "during", None, None, vec![]).await.unwrap();
+    ann.send_message(dm, "during", None, None, vec![], None).await.unwrap();
 
     next_matching(&mut rx, "reconnecting", |e| {
         matches!(e, GatewayEvent::Status(GatewayStatus::Reconnecting { .. }))
@@ -378,7 +378,7 @@ async fn files_upload_send_and_download_with_the_token() {
     let a = ann.upload_attachment(dm, "notes ü.txt", b"remember the milk".to_vec()).await.unwrap();
     assert_eq!(a.filename, "notes ü.txt");
     assert_eq!(a.size, 17);
-    let m = ann.send_message(dm, "", None, None, vec![a.id]).await.unwrap();
+    let m = ann.send_message(dm, "", None, None, vec![a.id], None).await.unwrap();
     assert_eq!(m.attachments.len(), 1);
 
     let (bytes, ct) = bob.attachment_bytes(a.id, &a.filename).await.unwrap();

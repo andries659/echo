@@ -483,6 +483,8 @@ pub struct SendArgs {
     reply_to: Option<Snowflake>,
     #[serde(default)]
     attachments: Vec<Snowflake>,
+    #[serde(default)]
+    sticker_id: Option<Snowflake>,
 }
 
 #[tauri::command]
@@ -490,8 +492,8 @@ pub async fn message_send(state: State<'_, DesktopState>, req: SendArgs) -> IpcR
     if req.attachments.len() > echo_shared::api::ATTACHMENTS_PER_MESSAGE_MAX {
         return Err(IpcError::new("validation", "A message can have up to 10 files."));
     }
-    // Text may be empty only when files go with it.
-    let content = if req.attachments.is_empty() || !req.content.trim().is_empty() {
+    // Text may be empty only when files or a sticker go with it.
+    let content = if (req.attachments.is_empty() && req.sticker_id.is_none()) || !req.content.trim().is_empty() {
         echo_shared::validate::message_content(&req.content).map_err(validation)?
     } else {
         String::new()
@@ -503,7 +505,7 @@ pub async fn message_send(state: State<'_, DesktopState>, req: SendArgs) -> IpcR
         .auth
         .manager()
         .await
-        .send_message(req.channel_id, &content, req.nonce, req.reply_to, req.attachments)
+        .send_message(req.channel_id, &content, req.nonce, req.reply_to, req.attachments, req.sticker_id)
         .await?)
 }
 

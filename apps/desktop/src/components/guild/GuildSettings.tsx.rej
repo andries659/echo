@@ -1,0 +1,14 @@
+diff a/apps/desktop/src/components/guild/GuildSettings.tsx b/apps/desktop/src/components/guild/GuildSettings.tsx	(rejected hunks)
+@@ -42,10 +43,11 @@ import { toast } from "../../stores/toast";
+ import { Avatar } from "../ui/Avatar";
+ import { ConfirmDialog, Dialog } from "../ui/Dialog";
+ import { Button, Field, FormError } from "../ui/Field";
++import { ExpressionsSection } from "./GuildExpressions";
+ import { GuildIcon } from "./GuildIcon";
+ import { describeInvite, inviteLink, Select } from "./InviteDialog";
+ 
+-type Section = "overview" | "roles" | "members" | "channels" | "invites" | "bans";
++type Section = "overview" | "roles" | "members" | "channels" | "expressions" | "invites" | "bans";
+ 
+ const IMAGE_MAX = 8 * 1024 * 1024;
+ const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];

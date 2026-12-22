@@ -8,24 +8,25 @@ import { nameOf, useLive } from "../../stores/live";
 import { Dialog } from "../ui/Dialog";
 import { Button, Field, FormError } from "../ui/Field";
 import { GuildIcon } from "./GuildIcon";
+import { TemplateForm } from "./TemplateForm";
 
-type Mode = "create" | "join";
+type Mode = "create" | "template" | "join";
 
 /** Start a community, or join one with an invite. One dialog, two tabs. */
 export function CreateGuildDialog({ initial = "create", onClose }: { initial?: Mode; onClose: () => void }) {
   const [mode, setMode] = useState<Mode>(initial);
   return (
     <Dialog
-      title={mode === "create" ? "Create a community" : "Join a community"}
+      title={mode !== "join" ? "Create a community" : "Join a community"}
       description={
-        mode === "create"
+        mode !== "join"
           ? "A place for your people, with its own channels and roles."
           : "Paste an invite someone sent you."
       }
       onClose={onClose}
     >
       <div role="tablist" className="mb-4 flex gap-1 rounded-lg bg-rail p-1">
-        {(["create", "join"] as const).map((m) => (
+        {(["create", "template", "join"] as const).map((m) => (
           <button
             key={m}
             type="button"
@@ -37,11 +38,13 @@ export function CreateGuildDialog({ initial = "create", onClose }: { initial?: M
               mode === m ? "bg-main text-fg shadow-sm" : "text-muted hover:text-fg",
             )}
           >
-            {m === "create" ? "Create" : "Join with an invite"}
+            {m === "create" ? "Create" : m === "template" ? "Discord template" : "Join"}
           </button>
         ))}
       </div>
-      {mode === "create" ? <CreateForm onDone={onClose} /> : <JoinForm onDone={onClose} />}
+      {mode === "create" && <CreateForm onDone={onClose} />}
+      {mode === "template" && <FromTemplate onDone={onClose} />}
+      {mode === "join" && <JoinForm onDone={onClose} />}
     </Dialog>
   );
 }
@@ -50,6 +53,18 @@ export function CreateGuildDialog({ initial = "create", onClose }: { initial?: M
 function useLand() {
   const narrow = useNarrow();
   return (id: string) => useLive.getState().openGuild(id, !narrow);
+}
+
+function FromTemplate({ onDone }: { onDone: () => void }) {
+  const land = useLand();
+  return (
+    <TemplateForm
+      onDone={(g) => {
+        land(g.id);
+        onDone();
+      }}
+    />
+  );
 }
 
 function CreateForm({ onDone }: { onDone: () => void }) {

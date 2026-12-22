@@ -380,8 +380,8 @@ pub async fn set_media(
     let col = match kind {
         media::Kind::Avatar => "avatar_key",
         media::Kind::Banner => "banner_key",
-        media::Kind::Icon => {
-            return Err(sqlx::Error::Protocol("guild icons aren't stored on users".into()))
+        media::Kind::Icon | media::Kind::Emoji | media::Kind::Sticker | media::Kind::RoleIcon => {
+            return Err(sqlx::Error::Protocol("only avatars and banners are stored on users".into()))
         }
     };
     let mut tx = db.pool.begin().await?;
@@ -410,7 +410,11 @@ pub async fn set_media(
 pub async fn media_in_use(db: &Db, key: &str) -> Result<bool, sqlx::Error> {
     let r = sqlx::query(
         "SELECT id FROM users WHERE avatar_key = $1 OR banner_key = $1 \
-         UNION ALL SELECT id FROM guilds WHERE icon_key = $1 LIMIT 1",
+         UNION ALL SELECT id FROM guilds WHERE icon_key = $1 \
+         UNION ALL SELECT id FROM roles WHERE icon_key = $1 \
+         UNION ALL SELECT id FROM guild_emojis WHERE image_key = $1 \
+         UNION ALL SELECT id FROM guild_stickers WHERE image_key = $1 \
+         UNION ALL SELECT message_id FROM message_stickers WHERE image_key = $1 LIMIT 1",
     )
         .bind(key)
         .fetch_optional(&db.pool)

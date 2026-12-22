@@ -3,7 +3,9 @@ import { Ban, MessageSquare, UserPlus } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { api, IpcError } from "../../lib/ipc";
+import { roleFill } from "../../lib/permissions";
 import type { UserProfile } from "../../lib/types";
+import { RoleIcon } from "../guild/RoleIcon";
 import { useMe } from "../../stores/auth";
 import { nameOf, useLive } from "../../stores/live";
 import { PRESENCE_LABEL, useActivity, usePresence } from "../../stores/presence";
@@ -20,10 +22,13 @@ const joined = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "lon
 /** Wraps content so clicking it opens that user's profile card. */
 export function ProfileTrigger({
   userId,
+  guildId,
   className,
   children,
 }: {
   userId: string;
+  /** Opened from a community: the card also lists the person's roles there. */
+  guildId?: string;
   className?: string;
   children: ReactNode;
 }) {
@@ -45,10 +50,10 @@ export function ProfileTrigger({
       {open &&
         (narrow ? (
           <Sheet label="Profile" onClose={() => setOpen(false)}>
-            <ProfileCard userId={userId} onAction={() => setOpen(false)} />
+            <ProfileCard userId={userId} guildId={guildId} onAction={() => setOpen(false)} />
           </Sheet>
         ) : (
-          <ProfilePopover userId={userId} anchor={ref.current} onClose={() => setOpen(false)} />
+          <ProfilePopover userId={userId} guildId={guildId} anchor={ref.current} onClose={() => setOpen(false)} />
         ))}
     </>
   );
@@ -56,25 +61,41 @@ export function ProfileTrigger({
 
 function ProfilePopover({
   userId,
+  guildId,
   anchor,
   onClose,
 }: {
   userId: string;
+  guildId?: string;
   anchor: HTMLElement | null;
   onClose: () => void;
 }) {
   const card = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
 
+  // The card changes size after it opens (the profile loads, a bio and roles appear), so it is
+  // placed again every time it does, and kept inside the window; if it is taller than the window it scrolls.
   useLayoutEffect(() => {
-    if (!anchor || !card.current) return;
-    const a = anchor.getBoundingClientRect();
-    const c = card.current.getBoundingClientRect();
-    const gap = 8;
-    let left = a.right + gap;
-    if (left + c.width > window.innerWidth - gap) left = Math.max(gap, a.left - c.width - gap);
-    const top = Math.min(Math.max(gap, a.top), window.innerHeight - c.height - gap);
-    setPos({ top, left });
+    const el = card.current;
+    if (!anchor || !el) return;
+    const place = () => {
+      const a = anchor.getBoundingClientRect();
+      // Layout size, not the on-screen box: that is scaled while the card pops in.
+      const c = { width: el.offsetWidth, height: el.offsetHeight };
+      const gap = 8;
+      let left = a.right + gap;
+      if (left + c.width > window.innerWidth - gap) left = Math.max(gap, a.left - c.width - gap);
+      const top = Math.max(gap, Math.min(a.top, window.innerHeight - c.height - gap));
+      setPos((p) => (p && p.top === top && p.left === left ? p : { top, left }));
+    };
+    place();
+    const ro = new ResizeObserver(place);
+    ro.observe(el);
+    window.addEventListener("resize", place);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", place);
+    };
   }, [anchor]);
 
   useEffect(() => {
@@ -97,9 +118,9 @@ function ProfilePopover({
       role="dialog"
       aria-label="Profile"
       style={pos ?? { top: -9999, left: -9999 }}
-      className="pop-in fixed z-50 w-72 overflow-hidden rounded-xl bg-main shadow-2xl shadow-black/40 ring-1 ring-line"
+      className="pop-in fixed z-50 max-h-[calc(100vh-1rem)] w-72 overflow-x-hidden overflow-y-auto rounded-xl bg-main shadow-2xl shadow-black/40 ring-1 ring-line"
     >
-      <ProfileCard userId={userId} onAction={onClose} />
+      <ProfileCard userId={userId} guildId={guildId} onAction={onClose} />
     </div>,
     document.body,
   );
@@ -110,13 +131,27 @@ function ProfilePopover({
  * relationship. Used in the popover and in a DM's side panel. The live
  * relationship (from the gateway) wins over the one fetched with the profile.
  */
-export function ProfileCard({ userId, onAction, flat }: { userId: string; onAction?: () => void; flat?: boolean }) {
+export function ProfileCard({
+  userId,
+  guildId,
+  onAction,
+  flat,
+}: {
+  userId: string;
+  guildId?: string;
+  onAction?: () => void;
+  flat?: boolean;
+}) {
   const me = useMe();
   const live = useLive((s) => s.users[userId]);
   const liveRel = useLive((s) => s.relationships[userId]);
   const synced = useLive((s) => s.synced);
   const livePresence = usePresence(userId);
   const activity = useActivity(userId);
+  const guild = useLive((s) => (guildId ? s.guilds[guildId] : undefined));
+  const member = useLive((s) => (guildId ? s.members[guildId]?.byId[userId] : undefined));
+  // Their roles here, most senior first (the community's own order); @everyone isn't listed.
+  const roles = guild && member ? guild.roles.filter((r) => r.id !== guild.id && member.roles.includes(r.id)) : [];
   // Already in a DM with them: "Message" would go nowhere.
   const inTheirDm = useLive((s) => s.view.kind === "dm" && s.dms[s.view.channelId]?.recipient.id === userId);
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -189,6 +224,26 @@ export function ProfileCard({ userId, onAction, flat }: { userId: string; onActi
           <div className="mt-3 border-t border-line pt-3">
             <p className="text-xs font-semibold text-faint">About me</p>
             <p className="selectable mt-0.5 text-sm leading-relaxed break-words whitespace-pre-line">{bio}</p>
+          </div>
+        )}
+        {roles.length > 0 && !user.deleted && (
+          <div className="mt-3 border-t border-line pt-3">
+            <p className="text-xs font-semibold text-faint">{roles.length === 1 ? "Role" : "Roles"}</p>
+            <ul className="mt-1.5 flex flex-wrap gap-1.5">
+              {roles.map((r) => (
+                <li
+                  key={r.id}
+                  className="flex items-center gap-1.5 rounded-md bg-rail px-2 py-0.5 text-xs ring-1 ring-line"
+                >
+                  {r.icon_url || r.icon_emoji ? (
+                    <RoleIcon role={r} className="text-xs" />
+                  ) : (
+                    <span className="size-2.5 shrink-0 rounded-full" style={{ background: roleFill(r) ?? "#99aab5" }} />
+                  )}
+                  {r.name}
+                </li>
+              ))}
+            </ul>
           </div>
         )}
         <div className="mt-3 border-t border-line pt-3">

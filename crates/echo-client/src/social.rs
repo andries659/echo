@@ -213,12 +213,14 @@ impl SessionManager {
         nonce: Option<String>,
         reply_to: Option<Snowflake>,
         attachments: Vec<Snowflake>,
+        sticker_id: Option<Snowflake>,
     ) -> Result<Message, ClientError> {
         let req = SendMessageRequest {
             content: content.into(),
             reply_to,
             nonce,
             attachments,
+            sticker_id,
         };
         self.authed_json(
             Method::POST,

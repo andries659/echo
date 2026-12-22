@@ -86,7 +86,7 @@ async fn run(app: &tauri::AppHandle, state: &DesktopState, plan: Plan) {
                 .auth
                 .manager()
                 .await
-                .send_message(channel, &text, None, None, Vec::new())
+                .send_message(channel, &text, None, None, Vec::new(), None)
                 .await
                 .map(|_| ())
                 .map_err(|e| e.to_string()),

@@ -725,3 +725,26 @@ async fn community_channels_get_previews_and_a_removed_member_loses_the_picture(
     assert!(r.status.is_success(), "{}", r.body);
     assert_eq!(s.http.get(&url).bearer_auth(&member.token).send().await.unwrap().status(), StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn deleting_a_channel_or_community_with_previews_works() {
+    let (_d, p) = tmp();
+    let s = start(&p).await;
+    let web = site().await;
+    let owner = s.user("owner").await;
+    let g = s.guild(&owner, "Club").await;
+    let extra = s.channel(&owner, g.id, "second", "text").await;
+    for ch in [general(&g), extra.id] {
+        let m: Message = s.send(&owner, ch, &web.url("/page")).await.json();
+        let mut waited = 0;
+        while embeds_of(&s, &owner, ch, m.id).await.is_empty() {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            waited += 1;
+            assert!(waited < 100, "no preview");
+        }
+    }
+    let r = s.delete(&owner, &format!("/channels/{}", extra.id)).await;
+    assert!(r.status.is_success(), "channel: {} {}", r.status, r.body);
+    let r = s.delete(&owner, &format!("/guilds/{}", g.id)).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "community: {}", r.body);
+}

@@ -206,6 +206,9 @@ export interface Message {
   attachments?: Attachment[];
   /** Previews of the links in the text; they arrive a moment after the message. */
   embeds?: Embed[];
+  sticker?: MessageSticker;
+  /** The pictures for the community emoji in the text and reactions, from any community. */
+  emojis?: GuildEmoji[];
 }
 
 export interface Attachment {
@@ -252,7 +255,7 @@ export type GatewayEvent =
   | { t: "message_create"; d: Message }
   | { t: "message_update"; d: Message }
   | { t: "message_delete"; d: { id: string; channel_id: string } }
-  | { t: "reaction_add"; d: { channel_id: string; message_id: string; user_id: string; emoji: string } }
+  | { t: "reaction_add"; d: { channel_id: string; message_id: string; user_id: string; emoji: string; emoji_info?: GuildEmoji } }
   | { t: "reaction_remove"; d: { channel_id: string; message_id: string; user_id: string; emoji: string } }
   | { t: "channel_create"; d: DmChannel }
   | { t: "channel_ack"; d: { channel_id: string; message_id: string } }
@@ -344,6 +347,11 @@ export interface Role {
   permissions: Permissions;
   hoist: boolean;
   mentionable: boolean;
+  /** With `color`: a gradient from `color` to this one. */
+  color2?: number;
+  /** An uploaded picture (`/media/<hash>.webp`), or an emoji below; a role has at most one. */
+  icon_url?: string;
+  icon_emoji?: string;
 }
 
 export type OverwriteKind = "role" | "member";
@@ -387,7 +395,36 @@ export interface Guild {
   my_roles: string[];
   nickname: string | null;
   joined_at: number;
+  /** Custom emoji and stickers members may use here. */
+  emojis?: GuildEmoji[];
+  stickers?: GuildSticker[];
 }
+
+export interface GuildEmoji {
+  id: string;
+  name: string;
+  /** `/media/<hash>.webp` */
+  image_url: string;
+}
+
+export interface GuildSticker {
+  id: string;
+  name: string;
+  description: string;
+  image_url: string;
+}
+
+/** The sticker a message carried, as it was when sent (it stays even if the community removes it). */
+export interface MessageSticker {
+  id: string;
+  name: string;
+  image_url: string;
+}
+
+export const EMOJIS_PER_GUILD_MAX = 50;
+export const STICKERS_PER_GUILD_MAX = 15;
+export const EMOJI_UPLOAD_MAX = 512 * 1024;
+export const STICKER_UPLOAD_MAX = 2 * 1024 * 1024;
 
 export interface GuildMember {
   user: PublicUser;
@@ -440,6 +477,10 @@ export interface RoleFields {
   permissions?: Permissions;
   hoist?: boolean;
   mentionable?: boolean;
+  /** The end of a gradient; 0 makes the colour solid again. */
+  color2?: number;
+  /** A Unicode emoji as the icon (replaces a picture); an empty string removes the emoji. */
+  icon_emoji?: string;
 }
 
 export type DmPermission = "nobody" | "friends" | "everyone";

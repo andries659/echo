@@ -169,8 +169,12 @@ async fn delete_guild(
         ));
     }
     let members = store::guilds::member_ids(&state.db, id.0).await?;
+    let expression_keys = store::expressions::image_keys(&state.db, id.0).await?;
     store::guilds::delete(&state.db, id.0).await?;
     if let Some(key) = &ctx.guild.icon_key {
+        crate::routes::users::forget_media(&state, key).await?;
+    }
+    for key in &expression_keys {
         crate::routes::users::forget_media(&state, key).await?;
     }
     state.hub.dispatch_many(members, &Event::GuildDelete { id });
@@ -554,6 +558,16 @@ async fn update_role(
     }
     if req.color.is_some() {
         role.color = color(req.color)?;
+        // No colour, no gradient.
+        if role.color.is_none() {
+            role.color2 = None;
+        }
+    }
+    if req.color2.is_some() {
+        role.color2 = color(req.color2)?;
+        if role.color2.is_some() && role.color.is_none() {
+            return Err(AppError::BadRequest("Pick the first colour before adding a gradient.".into()));
+        }
     }
     if let Some(p) = req.permissions {
         let p = p.sanitized();
@@ -571,7 +585,21 @@ async fn update_role(
     if let Some(m) = req.mentionable {
         role.mentionable = m && !everyone;
     }
+    // An emoji icon replaces an uploaded picture; an empty one just removes the emoji.
+    let mut dropped_icon = None;
+    if let Some(e) = &req.icon_emoji {
+        if everyone {
+            return Err(AppError::BadRequest("@everyone can't have an icon.".into()));
+        }
+        role.icon_emoji = validate::role_icon_emoji(e)?;
+        if role.icon_emoji.is_some() {
+            dropped_icon = role.icon_url.take();
+        }
+    }
     store::guilds::update_role(&state.db, id.0, &role).await?;
+    if let Some(url) = dropped_icon.as_deref().and_then(|u| u.strip_prefix("/media/")) {
+        crate::routes::users::forget_media(&state, url).await?;
+    }
     guilds::broadcast(&state, id.0).await?;
     Ok(Json(guilds::guild_for(&state, id.0, ctx.user).await?))
 }
@@ -598,6 +626,9 @@ async fn delete_role(
         .map(|(u, _)| u)
         .collect();
     store::guilds::delete_role(&state.db, id.0, role.id.0, role.position).await?;
+    if let Some(key) = role.icon_url.as_deref().and_then(|u| u.strip_prefix("/media/")) {
+        crate::routes::users::forget_media(&state, key).await?;
+    }
     guilds::broadcast(&state, id.0).await?;
     for u in holders {
         guilds::announce_member(&state, id.0, u).await?;

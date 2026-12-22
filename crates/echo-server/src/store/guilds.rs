@@ -144,6 +144,11 @@ pub async fn delete(db: &Db, id: i64) -> Result<(), sqlx::Error> {
     let mut tx = db.pool.begin().await?;
     // Messages reference channels with ON DELETE CASCADE, but SQLite walks
     // the cascade row by row; deleting them first keeps it one statement.
+    // Link previews point at their messages without a cascade.
+    sqlx::query("DELETE FROM embeds WHERE channel_id IN (SELECT id FROM channels WHERE guild_id = $1)")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM messages WHERE channel_id IN (SELECT id FROM channels WHERE guild_id = $1)")
         .bind(id)
         .execute(&mut *tx)
@@ -383,21 +388,27 @@ pub async fn set_member_roles(db: &Db, guild: i64, user: i64, roles: &[i64]) -> 
 
 fn role_from_row(r: &AnyRow) -> Result<Role, sqlx::Error> {
     let color: Option<i64> = r.try_get("color")?;
+    let color = color.filter(|c| *c > 0).map(|c| c as u32);
+    let color2: Option<i64> = r.try_get("color2")?;
     Ok(Role {
         id: Snowflake(r.try_get("id")?),
         name: r.try_get("name")?,
-        color: color.filter(|c| *c > 0).map(|c| c as u32),
+        color,
+        // A gradient needs a first colour.
+        color2: color2.filter(|c| *c > 0 && color.is_some()).map(|c| c as u32),
         position: r.try_get("position")?,
         permissions: Permissions(r.try_get("permissions")?).sanitized(),
         hoist: r.try_get::<i64, _>("hoist")? != 0,
         mentionable: r.try_get::<i64, _>("mentionable")? != 0,
+        icon_url: r.try_get::<Option<String>, _>("icon_key")?.map(|k| format!("/media/{k}")),
+        icon_emoji: r.try_get("icon_emoji")?,
     })
 }
 
 /// Every role, most senior first, `@everyone` last.
 pub async fn roles(db: &Db, guild: i64) -> Result<Vec<Role>, sqlx::Error> {
     let rows = sqlx::query(
-        "SELECT id, name, color, position, permissions, hoist, mentionable FROM roles \
+        "SELECT id, name, color, color2, position, permissions, hoist, mentionable, icon_key, icon_emoji FROM roles \
          WHERE guild_id = $1 ORDER BY position DESC, id",
     )
     .bind(guild)
@@ -443,14 +454,17 @@ pub async fn create_role(db: &Db, r: NewRole<'_>) -> Result<(), sqlx::Error> {
 
 pub async fn update_role(db: &Db, guild: i64, role: &Role) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE roles SET name = $1, color = $2, permissions = $3, hoist = $4, mentionable = $5 \
-         WHERE id = $6 AND guild_id = $7",
+        "UPDATE roles SET name = $1, color = $2, permissions = $3, hoist = $4, mentionable = $5, \
+         icon_key = $6, icon_emoji = $7, color2 = $8 WHERE id = $9 AND guild_id = $10",
     )
     .bind(&role.name)
     .bind(role.color.map(i64::from))
     .bind(role.permissions.0)
     .bind(i64::from(role.hoist))
     .bind(i64::from(role.mentionable))
+    .bind(role.icon_url.as_deref().and_then(|u| u.strip_prefix("/media/")))
+    .bind(role.icon_emoji.as_deref())
+    .bind(role.color2.map(i64::from))
     .bind(role.id.0)
     .bind(guild)
     .execute(&db.pool)
@@ -681,6 +695,10 @@ pub async fn update_channel(db: &Db, id: i64, name: &str, topic: Option<&str>) -
 pub async fn delete_channel(db: &Db, id: i64) -> Result<(), sqlx::Error> {
     let mut tx = db.pool.begin().await?;
     sqlx::query("UPDATE channels SET parent_id = NULL WHERE parent_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM embeds WHERE channel_id = $1")
         .bind(id)
         .execute(&mut *tx)
         .await?;

@@ -172,8 +172,14 @@ export const api = {
   appFocusState: () => call<boolean>("app_focus_state"),
   search: (req: { q: string; guild_id?: string; channel_id?: string; before?: string; limit?: number }) =>
     call<SearchResponse>("messages_search", { req }),
-  sendMessage: (channel_id: string, content: string, nonce: string, reply_to?: string, attachments: string[] = []) =>
-    call<Message>("message_send", { req: { channel_id, content, nonce, reply_to, attachments } }),
+  sendMessage: (
+    channel_id: string,
+    content: string,
+    nonce: string,
+    reply_to?: string,
+    attachments: string[] = [],
+    sticker_id?: string,
+  ) => call<Message>("message_send", { req: { channel_id, content, nonce, reply_to, attachments, sticker_id } }),
   /** The file goes to the core as raw bytes; it waits unsent until a message claims it. */
   uploadAttachment: (channel_id: string, filename: string, bytes: Uint8Array) =>
     call<Attachment>("attachment_upload", bytes, {
@@ -195,6 +201,11 @@ export const api = {
 
   // Communities. Everything that changes one returns it freshly shaped for you.
   guilds: () => call<Guild[]>("guilds_list"),
+  previewTemplate: (code: string) =>
+    call<{ name: string; roles: { name: string; administrator: boolean }[]; channels: { name: string; supported: boolean }[] }>(
+      "guild_template", { req: { code } }),
+  createFromTemplate: (code: string) => call<Guild>("guild_template", { req: { code, create: true } }),
+  applyTemplate: (guildId: string, code: string) => call<Guild>("guild_template", { req: { code, guild_id: guildId } }),
   createGuild: (name: string) => call<Guild>("guild_create", { req: { name } }),
   updateGuild: (guild_id: string, fields: { name?: string; owner_id?: string }) =>
     call<Guild>("guild_update", { req: { guild_id, ...fields } }),
@@ -202,6 +213,25 @@ export const api = {
   leaveGuild: (guild_id: string) => call<void>("guild_leave", { req: { guild_id } }),
   uploadGuildIcon: (guild_id: string, bytes: Uint8Array) =>
     call<Guild>("guild_icon_upload", bytes, { headers: { "x-echo-guild": guild_id } }),
+  /** The picture goes to the core as raw bytes. Each of these returns the community with its new lists. */
+  addEmoji: (guild_id: string, name: string, bytes: Uint8Array) =>
+    call<Guild>("guild_emoji_add", bytes, { headers: { "x-echo-guild": guild_id, "x-echo-name": encodeURIComponent(name) } }),
+  renameEmoji: (guild_id: string, emoji_id: string, name: string) =>
+    call<Guild>("guild_emoji_rename", { req: { guild_id, emoji_id, name } }),
+  deleteEmoji: (guild_id: string, emoji_id: string) =>
+    call<Guild>("guild_emoji_delete", { req: { guild_id, emoji_id } }),
+  addSticker: (guild_id: string, name: string, description: string, bytes: Uint8Array) =>
+    call<Guild>("guild_sticker_add", bytes, {
+      headers: {
+        "x-echo-guild": guild_id,
+        "x-echo-name": encodeURIComponent(name),
+        "x-echo-description": encodeURIComponent(description),
+      },
+    }),
+  updateSticker: (guild_id: string, sticker_id: string, fields: { name?: string; description?: string }) =>
+    call<Guild>("guild_sticker_update", { req: { guild_id, sticker_id, ...fields } }),
+  deleteSticker: (guild_id: string, sticker_id: string) =>
+    call<Guild>("guild_sticker_delete", { req: { guild_id, sticker_id } }),
   clearGuildIcon: (guild_id: string) => call<Guild>("guild_icon_clear", { req: { guild_id } }),
 
   createChannel: (guild_id: string, name: string, kind: ChannelKind, parent_id: string | null, topic?: string) =>
@@ -216,10 +246,15 @@ export const api = {
   deleteOverwrite: (channel_id: string, kind: OverwriteKind, target_id: string) =>
     call<Guild>("guild_overwrite_delete", { req: { channel_id, kind, target_id } }),
 
-  createRole: (guild_id: string, name: string, fields: Omit<RoleFields, "name"> = {}) =>
+  createRole: (guild_id: string, name: string, fields: Omit<RoleFields, "name" | "icon_emoji"> = {}) =>
     call<Guild>("guild_role_create", { req: { guild_id, name, ...fields } }),
   updateRole: (guild_id: string, role_id: string, fields: RoleFields) =>
     call<Guild>("guild_role_update", { req: { guild_id, role_id, ...fields } }),
+  /** The picture goes to the core as raw bytes; it replaces an emoji icon. */
+  uploadRoleIcon: (guild_id: string, role_id: string, bytes: Uint8Array) =>
+    call<Guild>("guild_role_icon_upload", bytes, { headers: { "x-echo-guild": guild_id, "x-echo-role": role_id } }),
+  /** Removes the role's icon, picture or emoji. */
+  clearRoleIcon: (guild_id: string, role_id: string) => call<Guild>("guild_role_icon_clear", { req: { guild_id, role_id } }),
   deleteRole: (guild_id: string, role_id: string) => call<Guild>("guild_role_delete", { req: { guild_id, role_id } }),
   reorderRoles: (guild_id: string, positions: RolePosition[]) =>
     call<Guild>("guild_roles_reorder", { req: { guild_id, positions } }),

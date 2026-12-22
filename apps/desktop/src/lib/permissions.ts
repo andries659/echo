@@ -4,7 +4,8 @@
 // here goes through BigInt. These checks only decide what the UI offers:
 // the server enforces every permission on its own.
 
-import type { Guild, GuildChannel, Permissions } from "./types";
+import type { CSSProperties } from "react";
+import type { Guild, GuildChannel, Permissions, Role } from "./types";
 
 export const P = {
   VIEW_CHANNEL: 0,
@@ -17,6 +18,7 @@ export const P = {
   MANAGE_CHANNELS: 7,
   MANAGE_ROLES: 8,
   MANAGE_GUILD: 9,
+  MANAGE_EXPRESSIONS: 21,
   KICK_MEMBERS: 10,
   BAN_MEMBERS: 11,
   CREATE_INVITE: 12,
@@ -74,6 +76,7 @@ export const PERM_GROUPS: PermGroup[] = [
       { name: "MANAGE_CHANNELS", label: "Manage channels", help: "Create, rename, reorder and delete channels.", channel: true },
       { name: "MANAGE_ROLES", label: "Manage roles", help: "Create and edit roles below their own, and set channel permissions.", channel: false },
       { name: "MANAGE_GUILD", label: "Manage community", help: "Rename the community and change its icon.", channel: false },
+      { name: "MANAGE_EXPRESSIONS", label: "Manage emoji and stickers", help: "Add, rename and remove the community's custom emoji and stickers.", channel: false },
       { name: "CREATE_INVITE", label: "Create invites", help: "Make invite links.", channel: true },
       { name: "CHANGE_NICKNAME", label: "Change own nickname", help: "Set a nickname for themselves here.", channel: false },
       { name: "MANAGE_NICKNAMES", label: "Manage nicknames", help: "Change other members' nicknames.", channel: false },
@@ -140,9 +143,38 @@ export function canIn(ch: GuildChannel, name: PermName): boolean {
 
 /** Whether you can see a settings page for this community at all. */
 export function canOpenSettings(g: Guild): boolean {
-  return (["MANAGE_GUILD", "MANAGE_ROLES", "MANAGE_CHANNELS", "KICK_MEMBERS", "BAN_MEMBERS", "CREATE_INVITE"] as const).some(
+  return (["MANAGE_GUILD", "MANAGE_EXPRESSIONS", "MANAGE_ROLES", "MANAGE_CHANNELS", "KICK_MEMBERS", "BAN_MEMBERS", "CREATE_INVITE"] as const).some(
     (p) => has(g.permissions, p),
   );
+}
+
+/** The most senior role (of those given) that has an icon. `guild.roles` is most senior first. */
+export function topIcon(g: Guild, roleIds: readonly string[]): Role | undefined {
+  return g.roles.find((r) => (r.icon_url || r.icon_emoji) && roleIds.includes(r.id));
+}
+
+type Tint = Pick<Role, "color" | "color2">;
+
+/** A background for a dot or chip: the colour, or the gradient. */
+export function roleFill(r: Tint | undefined): string | undefined {
+  const a = roleColor(r?.color ?? null);
+  const b = roleColor(r?.color2 ?? null);
+  return a && b ? `linear-gradient(90deg, ${a}, ${b})` : a;
+}
+
+/** Style for a name in the role's colour; a gradient is painted through the letters. */
+export function roleNameStyle(r: Tint | undefined): CSSProperties | undefined {
+  const a = roleColor(r?.color ?? null);
+  const b = roleColor(r?.color2 ?? null);
+  if (!a) return undefined;
+  if (!b) return { color: a };
+  return {
+    backgroundImage: `linear-gradient(90deg, ${a}, ${b})`,
+    WebkitBackgroundClip: "text",
+    backgroundClip: "text",
+    WebkitTextFillColor: "transparent",
+    color: a, // where gradient text isn't supported
+  };
 }
 
 export function roleColor(c: number | null): string | undefined {

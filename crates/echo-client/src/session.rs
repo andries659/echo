@@ -287,16 +287,25 @@ impl SessionManager {
         path: &str,
         bytes: Vec<u8>,
     ) -> Result<R, ClientError> {
+        self.authed_upload_with(Method::PUT, path, bytes).await
+    }
+
+    pub async fn authed_upload_with<R: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        bytes: Vec<u8>,
+    ) -> Result<R, ClientError> {
         let token = self.access_token().await?;
         let result = match self
             .api
-            .upload_json(Method::PUT, path, &token, bytes.clone())
+            .upload_json(method.clone(), path, &token, bytes.clone())
             .await
         {
             Err(e) if e.needs_refresh() => {
                 let token = self.refresh_after_rejection(&token).await?;
                 self.api
-                    .upload_json(Method::PUT, path, &token, bytes)
+                    .upload_json(method, path, &token, bytes)
                     .await
                     .map_err(|e| self.check_ended(e))
             }

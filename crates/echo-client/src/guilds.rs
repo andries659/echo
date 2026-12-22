@@ -20,6 +20,12 @@ impl SessionManager {
         self.authed_json(Method::POST, "guilds", Some(&req)).await
     }
 
+    /// `path` is one of the template endpoints.
+    pub async fn template(&self, path: &str, code: &str, name: Option<&str>) -> Result<serde_json::Value, ClientError> {
+        let req = serde_json::json!({ "code": code, "name": name });
+        self.authed_json(Method::POST, path, Some(&req)).await
+    }
+
     pub async fn update_guild(&self, id: Snowflake, req: &UpdateGuildRequest) -> Result<Guild, ClientError> {
         self.authed_json(Method::PATCH, &format!("guilds/{id}"), Some(req)).await
     }
@@ -34,6 +40,34 @@ impl SessionManager {
 
     pub async fn upload_guild_icon(&self, id: Snowflake, bytes: Vec<u8>) -> Result<Guild, ClientError> {
         self.authed_upload(&format!("guilds/{id}/icon"), bytes).await
+    }
+
+    /// New emoji from picture bytes. `name` is 2 to 32 letters, digits or underscores.
+    pub async fn add_emoji(&self, guild: Snowflake, name: &str, bytes: Vec<u8>) -> Result<Guild, ClientError> {
+        let q = echo_shared::pct::encode(name);
+        self.authed_upload_with(Method::POST, &format!("guilds/{guild}/emojis?name={q}"), bytes).await
+    }
+
+    pub async fn rename_emoji(&self, guild: Snowflake, emoji: Snowflake, name: &str) -> Result<Guild, ClientError> {
+        let req = echo_shared::api::RenameEmojiRequest { name: name.into() };
+        self.authed_json(Method::PATCH, &format!("guilds/{guild}/emojis/{emoji}"), Some(&req)).await
+    }
+
+    pub async fn delete_emoji(&self, guild: Snowflake, emoji: Snowflake) -> Result<Guild, ClientError> {
+        self.authed_json(Method::DELETE, &format!("guilds/{guild}/emojis/{emoji}"), NO_BODY).await
+    }
+
+    pub async fn add_sticker(&self, guild: Snowflake, name: &str, description: &str, bytes: Vec<u8>) -> Result<Guild, ClientError> {
+        let (n, d) = (echo_shared::pct::encode(name), echo_shared::pct::encode(description));
+        self.authed_upload_with(Method::POST, &format!("guilds/{guild}/stickers?name={n}&description={d}"), bytes).await
+    }
+
+    pub async fn update_sticker(&self, guild: Snowflake, sticker: Snowflake, req: &echo_shared::api::UpdateStickerRequest) -> Result<Guild, ClientError> {
+        self.authed_json(Method::PATCH, &format!("guilds/{guild}/stickers/{sticker}"), Some(req)).await
+    }
+
+    pub async fn delete_sticker(&self, guild: Snowflake, sticker: Snowflake) -> Result<Guild, ClientError> {
+        self.authed_json(Method::DELETE, &format!("guilds/{guild}/stickers/{sticker}"), NO_BODY).await
     }
 
     pub async fn clear_guild_icon(&self, id: Snowflake) -> Result<Guild, ClientError> {
@@ -80,6 +114,16 @@ impl SessionManager {
 
     pub async fn update_role(&self, guild: Snowflake, role: Snowflake, req: &UpdateRoleRequest) -> Result<Guild, ClientError> {
         self.authed_json(Method::PATCH, &format!("guilds/{guild}/roles/{role}"), Some(req)).await
+    }
+
+    /// Use a picture as the role's icon (this removes an emoji icon).
+    pub async fn set_role_icon(&self, guild: Snowflake, role: Snowflake, bytes: Vec<u8>) -> Result<Guild, ClientError> {
+        self.authed_upload_with(Method::PUT, &format!("guilds/{guild}/roles/{role}/icon"), bytes).await
+    }
+
+    /// Remove the role's icon, picture or emoji.
+    pub async fn clear_role_icon(&self, guild: Snowflake, role: Snowflake) -> Result<Guild, ClientError> {
+        self.authed_json(Method::DELETE, &format!("guilds/{guild}/roles/{role}/icon"), NO_BODY).await
     }
 
     pub async fn delete_role(&self, guild: Snowflake, role: Snowflake) -> Result<Guild, ClientError> {

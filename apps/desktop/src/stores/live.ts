@@ -10,6 +10,7 @@ import type {
   GuildChannel,
   GuildMember,
   Message,
+  MessageSticker,
   Activity,
   Presence,
   PresenceEntry,
@@ -133,7 +134,7 @@ interface LiveStore {
   /** Show `messageId` of an already-open channel, loading the history around it if needed. */
   jumpTo: (channelId: string, messageId: string) => Promise<void>;
   clearFocus: (channelId: string) => void;
-  send: (channelId: string, content: string, replyTo?: ReplyRef, attachments?: Attachment[]) => void;
+  send: (channelId: string, content: string, replyTo?: ReplyRef, attachments?: Attachment[], sticker?: MessageSticker) => void;
   /** Add your reaction, or take it back if it's already there. */
   toggleReaction: (channelId: string, messageId: string, emoji: string) => Promise<void>;
   retry: (channelId: string, nonce: string) => void;
@@ -165,6 +166,8 @@ export function plainText(text: string, users: Record<string, PublicUser>, guild
           return `@${guild?.roles.find((r) => r.id === g.id)?.name ?? "a role"}`;
         case "channel":
           return `#${guild?.channels.find((c) => c.id === g.id)?.name ?? "a channel"}`;
+        case "emoji":
+          return `:${g.name}:`;
       }
     })
     .join("")
@@ -288,6 +291,13 @@ function upsertMessage(items: ChatItem[], m: Message): ChatItem[] {
   if (before?.reactions?.length && !clean.reactions?.length) clean.reactions = before.reactions;
   // Files never change after sending.
   if (before?.attachments?.length && !clean.attachments?.length) clean.attachments = before.attachments;
+  if (before?.sticker && !clean.sticker) clean.sticker = before.sticker;
+  // Pictures for reaction emoji arrive with the reactions, so an update keeps them.
+  if (before?.emojis?.length) {
+    const have = new Set((clean.emojis ?? []).map((x) => x.id));
+    const extra = before.emojis.filter((x) => !have.has(x.id));
+    if (extra.length) clean.emojis = [...(clean.emojis ?? []), ...extra];
+  }
   return sortItems([...rest, clean]);
 }
 
@@ -486,7 +496,7 @@ export const useLive = create<LiveStore>((set, get) => {
     const ch = s.channels[m.channel_id];
     const looking = open && appActive() && !ch?.detached && useUi.getState().mobilePane === "main";
     if (looking) return;
-    const text = plainText(m.content, s.users, hit?.guild) || (m.attachments?.length ? "Sent a file" : "");
+    const text = plainText(m.content, s.users, hit?.guild) || (m.sticker ? `Sent a sticker: ${m.sticker.name}` : m.attachments?.length ? "Sent a file" : "");
     const who = nameOf(s.users[m.author.id] ?? m.author);
     const title = dm ? who : `#${hit!.channel.name} · ${hit!.guild.name}`;
     const body = s.notif.previews ? (dm ? text : `${who}: ${text}`) : "New message";
@@ -543,7 +553,12 @@ export const useLive = create<LiveStore>((set, get) => {
         const { channel_id, message_id, user_id, emoji } = e.d;
         const add = e.t === "reaction_add";
         const mine = user_id === self?.id;
-        patchChannel(channel_id, (c) => ({ items: withReaction(c.items, message_id, emoji, mine, add) }));
+        const info = e.t === "reaction_add" ? e.d.emoji_info : undefined;
+        patchChannel(channel_id, (c) => ({
+          items: withReaction(c.items, message_id, emoji, mine, add).map((m) =>
+            info && m.id === message_id && !m.emojis?.some((x) => x.id === info.id) ? { ...m, emojis: [...(m.emojis ?? []), info] } : m,
+          ),
+        }));
         break;
       }
       case "voice_state_update":
@@ -661,9 +676,16 @@ export const useLive = create<LiveStore>((set, get) => {
     }
   };
 
-  const sendNow = async (channelId: string, nonce: string, content: string, replyTo?: string, files: string[] = []) => {
+  const sendNow = async (
+    channelId: string,
+    nonce: string,
+    content: string,
+    replyTo?: string,
+    files: string[] = [],
+    stickerId?: string,
+  ) => {
     try {
-      const m = await api.sendMessage(channelId, content, nonce, replyTo, files);
+      const m = await api.sendMessage(channelId, content, nonce, replyTo, files, stickerId);
       // The gateway event usually beats this; either way it's idempotent.
       apply({ t: "message_create", d: m });
     } catch (e) {
@@ -891,7 +913,7 @@ export const useLive = create<LiveStore>((set, get) => {
       }
     },
 
-    send: (channelId, content, replyTo, attachments = []) => {
+    send: (channelId, content, replyTo, attachments = [], sticker) => {
       const nonce = newNonce();
       // Sending from an old window: go back to the present so your message lands in the right place.
       if (get().channels[channelId]?.detached) {
@@ -911,11 +933,12 @@ export const useLive = create<LiveStore>((set, get) => {
             pending: "sending",
             reply_to: replyTo,
             attachments,
+            sticker,
           },
         ],
       }));
       delete lastTypingSent[channelId];
-      void sendNow(channelId, nonce, content, replyTo?.id, attachments.map((a) => a.id));
+      void sendNow(channelId, nonce, content, replyTo?.id, attachments.map((a) => a.id), sticker?.id);
     },
 
     loadNewer: async (channelId) => {
@@ -989,7 +1012,7 @@ export const useLive = create<LiveStore>((set, get) => {
       patchChannel(channelId, (c) => ({
         items: c.items.map((x) => (x.nonce === nonce && x.pending ? { ...x, pending: "sending", error: undefined } : x)),
       }));
-      void sendNow(channelId, nonce, item.content, item.reply_to?.id, (item.attachments ?? []).map((a) => a.id));
+      void sendNow(channelId, nonce, item.content, item.reply_to?.id, (item.attachments ?? []).map((a) => a.id), item.sticker?.id);
     },
 
     discard: (channelId, nonce) =>

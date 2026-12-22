@@ -5,12 +5,14 @@ pub(crate) mod auth;
 mod attachments;
 mod channels;
 mod embeds;
+mod expressions;
 mod guilds;
 mod health;
 mod media;
 mod notifications;
 mod relationships;
 mod search;
+mod templates;
 pub(crate) mod users;
 mod voice;
 
@@ -27,6 +29,8 @@ pub fn router() -> Router<AppState> {
         .merge(relationships::router())
         .merge(channels::router())
         .merge(guilds::router())
+        .merge(expressions::router())
+        .merge(templates::router())
         .merge(media::router())
         .merge(attachments::router())
         .merge(embeds::router())
@@ -42,6 +46,7 @@ pub fn router() -> Router<AppState> {
 pub fn upload_router() -> Router<AppState> {
     let images = users::upload_router()
         .merge(guilds::upload_router())
+        .merge(expressions::upload_router())
         .layer(DefaultBodyLimit::max(crate::media::MAX_UPLOAD))
         .layer(RequestBodyLimitLayer::new(crate::media::MAX_UPLOAD));
     // Message attachments are allowed to be bigger than pictures.

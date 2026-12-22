@@ -8,6 +8,7 @@
 pub mod channels;
 pub mod attachments;
 pub mod embeds;
+pub mod expressions;
 pub mod guilds;
 pub mod messages;
 pub mod notifications;

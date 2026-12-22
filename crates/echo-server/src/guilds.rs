@@ -188,6 +188,8 @@ pub struct GuildData {
     pub channels: Vec<ChannelRow>,
     pub overwrites: HashMap<i64, Vec<Overwrite>>,
     pub member_count: u32,
+    pub emojis: Vec<echo_shared::api::GuildEmoji>,
+    pub stickers: Vec<echo_shared::api::GuildSticker>,
 }
 
 impl GuildData {
@@ -199,6 +201,8 @@ impl GuildData {
             channels: store::guilds::channels(db, guild_id).await?,
             overwrites: store::guilds::guild_overwrites(db, guild_id).await?,
             member_count: store::guilds::member_count(db, guild_id).await?,
+            emojis: store::expressions::emojis(db, guild_id).await?.into_iter().map(|e| e.into_api()).collect(),
+            stickers: store::expressions::stickers(db, guild_id).await?.into_iter().map(|s| s.into_api()).collect(),
             guild,
         })
     }
@@ -277,6 +281,8 @@ impl GuildData {
             my_roles,
             nickname,
             joined_at,
+            emojis: self.emojis.clone(),
+            stickers: self.stickers.clone(),
         }
     }
 

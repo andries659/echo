@@ -36,6 +36,8 @@ function Snippet({ text, terms, guildId }: { text: string; terms: string[]; guil
           return `@${guild?.roles.find((r) => r.id === s.id)?.name ?? "deleted role"}`;
         case "channel":
           return `#${guild?.channels.find((c) => c.id === s.id)?.name ?? "unknown-channel"}`;
+        case "emoji":
+          return `:${s.name}:`;
       }
     })
     .join("");

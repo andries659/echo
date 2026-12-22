@@ -7,6 +7,7 @@ import {
   Copy,
   Hash,
   Folder,
+  Smile,
   Link2,
   ListTree,
   Plus,
@@ -31,6 +32,7 @@ import {
   myTop,
   PERM_GROUPS,
   roleColor,
+  roleFill,
   topOf,
   withBit,
   type PermName,
@@ -42,10 +44,13 @@ import { toast } from "../../stores/toast";
 import { Avatar } from "../ui/Avatar";
 import { ConfirmDialog, Dialog } from "../ui/Dialog";
 import { Button, Field, FormError } from "../ui/Field";
+import { ExpressionsSection } from "./GuildExpressions";
+import { RoleIconEditor } from "./RoleIconEditor";
 import { GuildIcon } from "./GuildIcon";
 import { describeInvite, inviteLink, Select } from "./InviteDialog";
 
 type Section = "overview" | "roles" | "members" | "channels" | "invites" | "bans";
+import { TemplateForm } from "./TemplateForm";
 
 const IMAGE_MAX = 8 * 1024 * 1024;
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
@@ -63,6 +68,7 @@ function sectionsFor(g: Guild, owner: boolean): { id: Section; label: string; ic
   if ((["MANAGE_ROLES", "MANAGE_NICKNAMES", "KICK_MEMBERS", "BAN_MEMBERS"] as const).some((x) => has(p, x)))
     out.push({ id: "members", label: "Members", icon: UsersRound });
   if (has(p, "MANAGE_CHANNELS")) out.push({ id: "channels", label: "Channels", icon: ListTree });
+  if (has(p, "MANAGE_EXPRESSIONS")) out.push({ id: "expressions", label: "Emoji and stickers", icon: Smile });
   if (has(p, "MANAGE_GUILD")) out.push({ id: "invites", label: "Invites", icon: Link2 });
   if (has(p, "BAN_MEMBERS")) out.push({ id: "bans", label: "Bans", icon: Ban });
   return out;
@@ -163,9 +169,17 @@ export function GuildSettings({ guildId, onClose }: { guildId: string; onClose: 
               </button>
             )}
             {current === "overview" && <OverviewSection guild={guild} owner={owner} onGone={onClose} />}
+            {current === "overview" && owner && (
+              <div className="mt-8">
+                <h3 className="mb-1 font-semibold">Apply a Discord template</h3>
+                <p className="mb-3 text-sm text-muted">Adds missing roles and channels. Nothing is deleted.</p>
+                <TemplateForm key={guild.id} guildId={guild.id} onDone={onClose} />
+              </div>
+            )}
             {current === "roles" && <RolesSection guild={guild} />}
             {current === "members" && <MembersSection guild={guild} />}
             {current === "channels" && <ChannelsSection guild={guild} />}
+            {current === "expressions" && <ExpressionsSection guild={guild} />}
             {current === "invites" && <InvitesSection guild={guild} />}
             {current === "bans" && <BansSection guild={guild} />}
           </section>
@@ -433,7 +447,7 @@ function RolesSection({ guild }: { guild: Guild }) {
                       role.id === r.id ? "bg-hover text-fg" : "text-muted hover:bg-hover/60 hover:text-fg",
                     )}
                   >
-                    <span aria-hidden className="size-3 shrink-0 rounded-full" style={{ background: roleColor(r.color) ?? "var(--offline)" }} />
+                    <span aria-hidden className="size-3 shrink-0 rounded-full" style={{ background: roleFill(r) ?? "var(--offline)" }} />
                     <span className="truncate">{everyone ? "@everyone" : r.name}</span>
                   </button>
                   {!everyone && (
@@ -473,6 +487,7 @@ function RoleEditor({ guild, role, editable }: { guild: Guild; role: Role; edita
   const everyone = role.id === guild.id;
   const [name, setName] = useState(role.name);
   const [color, setColor] = useState<number | null>(role.color);
+  const [color2, setColor2] = useState<number | null>(role.color2 ?? null);
   const [perms, setPerms] = useState(role.permissions);
   const [hoist, setHoist] = useState(role.hoist);
   const [mentionable, setMentionable] = useState(role.mentionable);
@@ -482,6 +497,7 @@ function RoleEditor({ guild, role, editable }: { guild: Guild; role: Role; edita
   const dirty =
     name !== role.name ||
     color !== role.color ||
+    (color2 ?? null) !== (role.color2 ?? null) ||
     perms !== role.permissions ||
     hoist !== role.hoist ||
     mentionable !== role.mentionable;
@@ -494,6 +510,8 @@ function RoleEditor({ guild, role, editable }: { guild: Guild; role: Role; edita
         name: everyone || name === role.name ? undefined : name,
         // 0 removes the colour.
         color: color === role.color ? undefined : (color ?? 0),
+        // 0 turns a gradient back into a solid colour.
+        color2: color === null || color2 === (role.color2 ?? null) ? undefined : (color2 ?? 0),
         permissions: perms === role.permissions ? undefined : perms,
         hoist: everyone || hoist === role.hoist ? undefined : hoist,
         mentionable: everyone || mentionable === role.mentionable ? undefined : mentionable,
@@ -517,23 +535,53 @@ function RoleEditor({ guild, role, editable }: { guild: Guild; role: Role; edita
         {!everyone && (
           <div className="flex items-end gap-3">
             <Field label="Role name" value={name} maxLength={100} onChange={(e) => setName(e.target.value)} className="flex-1" autoComplete="off" />
-            <label className="block">
+            <div className="block">
               <span className="text-[0.8125rem] font-semibold text-muted">Colour</span>
               <span className="mt-1.5 flex h-10 items-center gap-2">
                 <input
                   type="color"
-                  aria-label="Role colour"
+                  aria-label={color2 !== null ? "Gradient start colour" : "Role colour"}
                   value={roleColor(color) ?? "#99aab5"}
                   onChange={(e) => setColor(parseInt(e.target.value.slice(1), 16) || null)}
                   className="h-10 w-12 cursor-pointer rounded-lg bg-rail ring-1 ring-line"
                 />
+                {color2 !== null && (
+                  <input
+                    type="color"
+                    aria-label="Gradient end colour"
+                    value={roleColor(color2) ?? "#99aab5"}
+                    onChange={(e) => setColor2(parseInt(e.target.value.slice(1), 16) || null)}
+                    className="h-10 w-12 cursor-pointer rounded-lg bg-rail ring-1 ring-line"
+                  />
+                )}
+                {color !== null && color2 === null && (
+                  <button
+                    type="button"
+                    onClick={() => setColor2(color ^ 0x808080 || 1)}
+                    className="text-xs text-muted hover:text-fg hover:underline"
+                  >
+                    Make gradient
+                  </button>
+                )}
+                {color2 !== null && (
+                  <button type="button" onClick={() => setColor2(null)} className="text-xs text-muted hover:text-fg hover:underline">
+                    Solid
+                  </button>
+                )}
                 {color !== null && (
-                  <button type="button" onClick={() => setColor(null)} className="text-xs text-muted hover:text-fg hover:underline">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setColor(null);
+                      setColor2(null);
+                    }}
+                    className="text-xs text-muted hover:text-fg hover:underline"
+                  >
                     None
                   </button>
                 )}
               </span>
-            </label>
+            </div>
           </div>
         )}
         {everyone && (
@@ -548,6 +596,7 @@ function RoleEditor({ guild, role, editable }: { guild: Guild; role: Role; edita
             <Check label="Allow anyone to mention this role (arrives with mentions)" checked={mentionable} onChange={setMentionable} />
           </div>
         )}
+        {!everyone && <RoleIconEditor guild={guild} role={role} />}
         <PermissionToggles perms={perms} onChange={setPerms} />
       </fieldset>
       <FormError message={error} />
@@ -563,6 +612,7 @@ function RoleEditor({ guild, role, editable }: { guild: Guild; role: Role; edita
               onClick={() => {
                 setName(role.name);
                 setColor(role.color);
+                setColor2(role.color2 ?? null);
                 setPerms(role.permissions);
                 setHoist(role.hoist);
                 setMentionable(role.mentionable);
@@ -704,7 +754,7 @@ function MembersSection({ guild }: { guild: Guild }) {
                   <div className="mt-1 flex flex-wrap gap-1">
                     {roles.map((r) => (
                       <span key={r.id} className="inline-flex items-center gap-1 rounded bg-rail px-1.5 py-0.5 text-[0.6875rem] ring-1 ring-line">
-                        <span aria-hidden className="size-2 rounded-full" style={{ background: roleColor(r.color) ?? "var(--offline)" }} />
+                        <span aria-hidden className="size-2 rounded-full" style={{ background: roleFill(r) ?? "var(--offline)" }} />
                         {r.name}
                       </span>
                     ))}
@@ -816,7 +866,7 @@ function MemberEditor({ guild, member, top, onClose }: { guild: Guild; member: G
                         onChange={(e) => setRoles((rs) => (e.target.checked ? [...rs, r.id] : rs.filter((x) => x !== r.id)))}
                         className="size-4 accent-[var(--accent)]"
                       />
-                      <span aria-hidden className="size-2.5 rounded-full" style={{ background: roleColor(r.color) ?? "var(--offline)" }} />
+                      <span aria-hidden className="size-2.5 rounded-full" style={{ background: roleFill(r) ?? "var(--offline)" }} />
                       <span className="flex-1 truncate">{r.name}</span>
                       {!allowed && <span className="text-xs text-faint">Above you</span>}
                     </label>

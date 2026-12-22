@@ -64,6 +64,26 @@ pub async fn guild_create(state: State<'_, DesktopState>, req: NameArgs) -> IpcR
 }
 
 #[derive(Deserialize)]
+pub struct TemplateArgs {
+    code: String,
+    name: Option<String>,
+    /// Apply to this community; without it, preview or create.
+    guild_id: Option<Snowflake>,
+    #[serde(default)]
+    create: bool,
+}
+
+#[tauri::command]
+pub async fn guild_template(state: State<'_, DesktopState>, req: TemplateArgs) -> IpcResult<serde_json::Value> {
+    let path = match req.guild_id {
+        Some(id) => format!("guilds/{id}/template"),
+        None if req.create => "templates/create".into(),
+        None => "templates/preview".into(),
+    };
+    Ok(state.auth.manager().await.template(&path, &req.code, req.name.as_deref()).await?)
+}
+
+#[derive(Deserialize)]
 pub struct GuildUpdateArgs {
     guild_id: Snowflake,
     name: Option<String>,
@@ -321,9 +341,13 @@ pub struct RoleUpdateArgs {
     role_id: Snowflake,
     name: Option<String>,
     color: Option<u32>,
+    /// The end of a gradient (0 for solid).
+    color2: Option<u32>,
     permissions: Option<Permissions>,
     hoist: Option<bool>,
     mentionable: Option<bool>,
+    /// A Unicode emoji as the icon; empty removes the emoji.
+    icon_emoji: Option<String>,
 }
 
 #[tauri::command]
@@ -335,12 +359,21 @@ pub async fn guild_role_update(
         Some(n) => Some(validate::role_name(&n).map_err(validation)?),
         None => None,
     };
+    let icon_emoji = match req.icon_emoji {
+        Some(e) => {
+            validate::role_icon_emoji(&e).map_err(validation)?;
+            Some(e.trim().to_string())
+        }
+        None => None,
+    };
     let body = UpdateRoleRequest {
         name,
         color: color(req.color)?,
+        color2: color(req.color2)?,
         permissions: req.permissions.map(known_bits).transpose()?,
         hoist: req.hoist,
         mentionable: req.mentionable,
+        icon_emoji,
     };
     Ok(state
         .auth
@@ -354,6 +387,20 @@ pub async fn guild_role_update(
 pub struct RoleRefArgs {
     guild_id: Snowflake,
     role_id: Snowflake,
+}
+
+/// A picture as a role's icon. Body: picture bytes; headers `x-echo-guild` and `x-echo-role`.
+#[tauri::command]
+pub async fn guild_role_icon_upload(state: State<'_, DesktopState>, request: tauri::ipc::Request<'_>) -> IpcResult<Guild> {
+    let guild = header_id(&request, "x-echo-guild")?;
+    let role = header_id(&request, "x-echo-role")?;
+    let bytes = picture(&request)?.clone();
+    Ok(state.auth.manager().await.set_role_icon(guild, role, bytes).await?)
+}
+
+#[tauri::command]
+pub async fn guild_role_icon_clear(state: State<'_, DesktopState>, req: RoleRefArgs) -> IpcResult<Guild> {
+    Ok(state.auth.manager().await.clear_role_icon(req.guild_id, req.role_id).await?)
 }
 
 #[tauri::command]
@@ -521,4 +568,98 @@ pub async fn invite_preview(
 pub async fn invite_join(state: State<'_, DesktopState>, req: InviteArgs) -> IpcResult<Guild> {
     let code = code_from(&req.code)?;
     Ok(state.auth.manager().await.join_invite(&code).await?)
+}
+
+// ───────────────────── emoji and stickers ─────────────────────
+
+/// Largest picture the UI may hand over (the server enforces its own, smaller limits).
+const MAX_EXPRESSION: usize = echo_shared::api::STICKER_UPLOAD_MAX;
+
+fn header_id(request: &tauri::ipc::Request<'_>, name: &str) -> IpcResult<Snowflake> {
+    request
+        .headers()
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<i64>().ok())
+        .map(Snowflake)
+        .ok_or_else(|| IpcError::new("bad_request", "Missing community id."))
+}
+
+fn header_text(request: &tauri::ipc::Request<'_>, name: &str) -> String {
+    // Names travel percent-encoded so any character survives the header.
+    request
+        .headers()
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .and_then(echo_shared::pct::decode)
+        .unwrap_or_default()
+}
+
+fn picture<'a>(request: &'a tauri::ipc::Request<'_>) -> IpcResult<&'a Vec<u8>> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(IpcError::new("bad_request", "Expected image bytes."));
+    };
+    if bytes.is_empty() {
+        return Err(IpcError::new("validation", "That file is empty."));
+    }
+    if bytes.len() > MAX_EXPRESSION {
+        return Err(IpcError::new("validation", "That picture is too big."));
+    }
+    Ok(bytes)
+}
+
+/// New emoji. Body: picture bytes; headers `x-echo-guild` and `x-echo-name` (percent-encoded).
+#[tauri::command]
+pub async fn guild_emoji_add(state: State<'_, DesktopState>, request: tauri::ipc::Request<'_>) -> IpcResult<Guild> {
+    let guild = header_id(&request, "x-echo-guild")?;
+    let name = header_text(&request, "x-echo-name");
+    let bytes = picture(&request)?.clone();
+    Ok(state.auth.manager().await.add_emoji(guild, &name, bytes).await?)
+}
+
+#[derive(Deserialize)]
+pub struct EmojiArgs {
+    guild_id: Snowflake,
+    emoji_id: Snowflake,
+    name: Option<String>,
+}
+
+#[tauri::command]
+pub async fn guild_emoji_rename(state: State<'_, DesktopState>, req: EmojiArgs) -> IpcResult<Guild> {
+    let name = req.name.unwrap_or_default();
+    Ok(state.auth.manager().await.rename_emoji(req.guild_id, req.emoji_id, &name).await?)
+}
+
+#[tauri::command]
+pub async fn guild_emoji_delete(state: State<'_, DesktopState>, req: EmojiArgs) -> IpcResult<Guild> {
+    Ok(state.auth.manager().await.delete_emoji(req.guild_id, req.emoji_id).await?)
+}
+
+/// New sticker. Body: picture bytes; headers `x-echo-guild`, `x-echo-name`, `x-echo-description` (percent-encoded).
+#[tauri::command]
+pub async fn guild_sticker_add(state: State<'_, DesktopState>, request: tauri::ipc::Request<'_>) -> IpcResult<Guild> {
+    let guild = header_id(&request, "x-echo-guild")?;
+    let name = header_text(&request, "x-echo-name");
+    let description = header_text(&request, "x-echo-description");
+    let bytes = picture(&request)?.clone();
+    Ok(state.auth.manager().await.add_sticker(guild, &name, &description, bytes).await?)
+}
+
+#[derive(Deserialize)]
+pub struct StickerArgs {
+    guild_id: Snowflake,
+    sticker_id: Snowflake,
+    name: Option<String>,
+    description: Option<String>,
+}
+
+#[tauri::command]
+pub async fn guild_sticker_update(state: State<'_, DesktopState>, req: StickerArgs) -> IpcResult<Guild> {
+    let body = echo_shared::api::UpdateStickerRequest { name: req.name, description: req.description };
+    Ok(state.auth.manager().await.update_sticker(req.guild_id, req.sticker_id, &body).await?)
+}
+
+#[tauri::command]
+pub async fn guild_sticker_delete(state: State<'_, DesktopState>, req: StickerArgs) -> IpcResult<Guild> {
+    Ok(state.auth.manager().await.delete_sticker(req.guild_id, req.sticker_id).await?)
 }

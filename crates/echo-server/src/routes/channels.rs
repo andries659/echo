@@ -168,9 +168,23 @@ async fn send_message(
     if !files.is_empty() {
         access.need(Permissions::ATTACH_FILES, "attach files here")?;
     }
-    // A message made only of files needs no text.
-    let content = if files.is_empty() || !req.content.trim().is_empty() {
-        validate::message_content(&req.content)?
+    // A sticker can be sent anywhere, as long as you're in the community that owns it.
+    let sticker = match req.sticker_id {
+        None => None,
+        Some(sid) => match usable_sticker(&state, me, sid.0).await? {
+            Some(s) => Some(s),
+            None => {
+                return Err(AppError::coded(
+                    StatusCode::BAD_REQUEST,
+                    "bad_sticker",
+                    "That sticker isn't available to you (it may have been removed, or you left its community).",
+                ))
+            }
+        },
+    };
+    // A message made only of files or a sticker needs no text.
+    let content = if (files.is_empty() && sticker.is_none()) || !req.content.trim().is_empty() {
+        usable_emoji_only(&state, me, validate::message_content(&req.content)?).await?
     } else {
         String::new()
     };
@@ -210,7 +224,7 @@ async fn send_message(
 
     let msg_id = state.ids.next_id().map_err(anyhow::Error::from)?.0;
     let Some(first) =
-        store::messages::insert(&state.db, msg_id, id.0, me, &content, reply_to, &pings, &files).await?
+        store::messages::insert(&state.db, msg_id, id.0, me, &content, reply_to, &pings, &files, sticker.as_ref()).await?
     else {
         return Err(not_available());
     };
@@ -255,6 +269,56 @@ async fn send_message(
     Ok(Json(reply))
 }
 
+/// The community emoji `id`, if it exists and `me` is in its community.
+async fn usable_emoji(state: &AppState, me: i64, id: i64) -> AppResult<Option<store::expressions::EmojiRow>> {
+    let Some((guild, e)) = store::expressions::emojis_by_ids(&state.db, &[id]).await?.into_iter().next() else {
+        return Ok(None);
+    };
+    Ok(store::guilds::member(&state.db, guild, me).await?.map(|_| e))
+}
+
+/// The sticker `id`, if it exists and `me` is in its community.
+async fn usable_sticker(state: &AppState, me: i64, id: i64) -> AppResult<Option<store::expressions::StickerRow>> {
+    let Some((guild, s)) = store::expressions::sticker_anywhere(&state.db, id).await? else {
+        return Ok(None);
+    };
+    Ok(store::guilds::member(&state.db, guild, me).await?.map(|_| s))
+}
+
+/// Community emoji in `content` that `me` can't use (removed, a made-up id, a
+/// name that doesn't match, or a community they aren't in) become plain `:name:`,
+/// so nobody can show a picture they have no access to.
+async fn usable_emoji_only(state: &AppState, me: i64, content: String) -> AppResult<String> {
+    let tokens = validate::custom_emoji_tokens(&content);
+    if tokens.is_empty() {
+        return Ok(content);
+    }
+    let mut ok: std::collections::HashMap<i64, bool> = std::collections::HashMap::new();
+    let mut out = String::with_capacity(content.len());
+    let mut at = 0;
+    for (start, end, name, id) in tokens {
+        let usable = match ok.get(&id) {
+            Some(u) => *u,
+            None => {
+                let u = usable_emoji(state, me, id).await?.is_some_and(|e| e.name == name);
+                ok.insert(id, u);
+                u
+            }
+        };
+        out.push_str(&content[at..start]);
+        if usable {
+            out.push_str(&content[start..end]);
+        } else {
+            out.push(':');
+            out.push_str(name);
+            out.push(':');
+        }
+        at = end;
+    }
+    out.push_str(&content[at..]);
+    Ok(out)
+}
+
 async fn edit_message(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -262,7 +326,7 @@ async fn edit_message(
     Json(req): Json<EditMessageRequest>,
 ) -> AppResult<Json<Message>> {
     let access = access(&state, id.0, auth.user_id).await?;
-    let content = validate::message_content(&req.content)?;
+    let content = usable_emoji_only(&state, auth.user_id, validate::message_content(&req.content)?).await?;
     if !store::messages::edit(&state.db, id.0, mid.0, auth.user_id, &content, now_ms()).await? {
         return Err(not_yours_or_missing(&state, id.0, mid.0).await);
     }
@@ -418,6 +482,18 @@ async fn add_reaction(
     access.need(Permissions::ADD_REACTIONS, "add reactions here")?;
     state.limiter.check(&format!("react:{me}"), Limit::REACTION_PER_USER)?;
     let emoji = validate::emoji(&emoji)?;
+    // A community's emoji works anywhere, if you're in that community and it still exists.
+    let mut emoji_info = None;
+    if let Some((name, eid)) = validate::custom_emoji_ref(&emoji) {
+        emoji_info = usable_emoji(&state, me, eid).await?.filter(|e| e.name == name).map(|e| e.into_api());
+        if emoji_info.is_none() {
+            return Err(AppError::coded(
+                StatusCode::BAD_REQUEST,
+                "bad_emoji",
+                "That emoji isn't available to you (it may have been removed, or you left its community).",
+            ));
+        }
+    }
     if let Access::Dm(recipients) = &access {
         for &other in recipients.iter().filter(|&&u| u != me) {
             ensure_can_message(&state, me, other).await?;
@@ -444,6 +520,7 @@ async fn add_reaction(
                     message_id: mid,
                     user_id: Snowflake(me),
                     emoji,
+                    emoji_info,
                 },
             );
         }

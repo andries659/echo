@@ -5,9 +5,11 @@
 export type Segment =
   | { kind: "text"; text: string }
   | { kind: "user" | "role" | "channel"; id: string }
-  | { kind: "everyone" };
+  | { kind: "everyone" }
+  | { kind: "emoji"; name: string; id: string };
 
-const TOKEN = /<@&(\d{1,19})>|<@(\d{1,19})>|<#(\d{1,19})>|(?<![A-Za-z0-9])@everyone(?![A-Za-z0-9_])/g;
+const TOKEN =
+  /<@&(\d{1,19})>|<@(\d{1,19})>|<#(\d{1,19})>|<:([A-Za-z0-9_]{2,32}):(\d{1,19})>|(?<![A-Za-z0-9])@everyone(?![A-Za-z0-9_])/g;
 
 export function segments(text: string): Segment[] {
   const out: Segment[] = [];
@@ -18,6 +20,7 @@ export function segments(text: string): Segment[] {
     if (m[1]) out.push({ kind: "role", id: m[1] });
     else if (m[2]) out.push({ kind: "user", id: m[2] });
     else if (m[3]) out.push({ kind: "channel", id: m[3] });
+    else if (m[4]) out.push({ kind: "emoji", name: m[4], id: m[5] });
     else out.push({ kind: "everyone" });
     last = at + m[0].length;
   }
