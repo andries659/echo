@@ -14,6 +14,7 @@ import type { Guild, GuildChannel } from "../../lib/types";
 import { FriendsTabs, FriendsView, type FriendsTab } from "../home/FriendsView";
 import { ConnectionPill } from "../ui/ConnectionPill";
 import { IconButton } from "../ui/IconButton";
+import { channelIcon } from "../guild/ChannelIcon";
 import { MobileGuildDrawer } from "./MobileGuildDrawer";
 
 export function MainPane() {
@@ -25,6 +26,7 @@ export function MainPane() {
     s.view.kind === "channel" || s.view.kind === "guild" ? s.guilds[s.view.guildId] : undefined,
   );
   const channel = view.kind === "channel" ? guild?.channels.find((c) => c.id === view.channelId) : undefined;
+  const ChannelGlyph = channelIcon(channel?.kind ?? "text");
   const [tab, setTab] = useState<FriendsTab>("all");
   const narrow = useNarrow();
   const [searching, setSearching] = useState(false);
@@ -52,7 +54,7 @@ export function MainPane() {
               aria-expanded={drawer}
               className="-ml-1 flex min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-left hover:bg-hover/60"
             >
-              <Hash className="size-5 shrink-0 text-faint" />
+              <ChannelGlyph className="size-5 shrink-0 text-faint" />
               <span className="truncate font-display text-[1.0625rem] font-semibold tracking-tight">
                 {channel ? channel.name : guild.name}
               </span>
@@ -60,7 +62,7 @@ export function MainPane() {
             </button>
           ) : (
             <>
-              <Hash className="size-5 shrink-0 text-faint" />
+              <ChannelGlyph className="size-5 shrink-0 text-faint" />
               <h1 className="truncate font-display text-[1.0625rem] font-semibold tracking-tight">
                 {channel ? channel.name : guild.name}
               </h1>

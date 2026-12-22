@@ -233,6 +233,22 @@ export const api = {
   deleteSticker: (guild_id: string, sticker_id: string) =>
     call<Guild>("guild_sticker_delete", { req: { guild_id, sticker_id } }),
   clearGuildIcon: (guild_id: string) => call<Guild>("guild_icon_clear", { req: { guild_id } }),
+  uploadGuildBanner: (guild_id: string, bytes: Uint8Array) =>
+    call<Guild>("guild_banner_set", bytes, { headers: { "x-echo-guild": guild_id } }),
+  clearGuildBanner: (guild_id: string) => call<Guild>("guild_banner_clear", { req: { guild_id } }),
+  setGuildBannerColors: (guild_id: string, color: number, color2: number) =>
+    call<Guild>("guild_banner_colors", { req: { guild_id, color, color2 } }),
+  createGuildTag: (guild_id: string, name: string, color?: number, badge?: string) =>
+    call<Guild>("guild_tag_create", { req: { guild_id, name, color, badge } }),
+  updateGuildTag: (
+    guild_id: string,
+    tag_id: string,
+    fields: { name?: string; color?: number; badge?: string; enabled?: boolean },
+  ) => call<Guild>("guild_tag_update", { req: { guild_id, tag_id, ...fields } }),
+  deleteGuildTag: (guild_id: string, tag_id: string) =>
+    call<Guild>("guild_tag_delete", { req: { guild_id, tag_id } }),
+  equipGuildTag: (guild_id: string, tag_id: string | null) =>
+    call<GuildMember>("guild_tag_equip", { req: { guild_id, tag_id } }),
 
   createChannel: (guild_id: string, name: string, kind: ChannelKind, parent_id: string | null, topic?: string) =>
     call<Guild>("guild_channel_create", { req: { guild_id, name, kind, parent_id, topic } }),

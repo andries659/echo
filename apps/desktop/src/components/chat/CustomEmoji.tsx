@@ -3,6 +3,7 @@ import { useState } from "react";
 import { mediaSrc } from "../../lib/ipc";
 import type { GuildEmoji } from "../../lib/types";
 import { useLive } from "../../stores/live";
+import { EmojiInfo } from "./EmojiInfo";
 
 /**
  * A community emoji, drawn as a picture. The picture comes with the message (`emojis`), so it shows
@@ -15,6 +16,7 @@ export function CustomEmoji({
   emojis,
   big,
   className,
+  info,
 }: {
   name: string;
   id: string;
@@ -22,6 +24,8 @@ export function CustomEmoji({
   emojis?: readonly GuildEmoji[];
   big?: boolean;
   className?: string;
+  /** Clicking it shows which community it is from. */
+  info?: boolean;
 }) {
   const mine = useLive((s) => {
     for (const g of Object.values(s.guilds)) {
@@ -36,7 +40,7 @@ export function CustomEmoji({
   if (!emoji || !src || failed === src) {
     return <span className="text-muted">:{name}:</span>;
   }
-  return (
+  const img = (
     <img
       src={src}
       alt={`:${name}:`}
@@ -46,4 +50,5 @@ export function CustomEmoji({
       className={clsx("inline-block object-contain align-[-0.3em]", big ? "size-10" : "size-[1.375em]", className)}
     />
   );
+  return info ? <EmojiInfo emoji={emoji}>{img}</EmojiInfo> : img;
 }

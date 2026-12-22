@@ -5,9 +5,8 @@ import {
   ArrowUp,
   Ban,
   Copy,
-  Hash,
-  Folder,
   Smile,
+  Tag,
   Link2,
   ListTree,
   Plus,
@@ -16,13 +15,13 @@ import {
   SlidersHorizontal,
   Trash2,
   UsersRound,
-  Volume2,
   X,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { api, IpcError } from "../../lib/ipc";
+import { api, IpcError, mediaSrc } from "../../lib/ipc";
+import { bannerGradient } from "../../lib/banner";
 import { useBackHandler } from "../../lib/androidBack";
 import { useNarrow } from "../../lib/media";
 import {
@@ -37,7 +36,7 @@ import {
   withBit,
   type PermName,
 } from "../../lib/permissions";
-import type { Guild, GuildBan, GuildChannel, GuildMember, Invite, Role } from "../../lib/types";
+import { TAG_BADGES, TAG_NAME_MAX, type Guild, type GuildBan, type GuildChannel, type GuildMember, type Invite, type Role } from "../../lib/types";
 import { useMe } from "../../stores/auth";
 import { expectDeparture, memberName, useLive } from "../../stores/live";
 import { toast } from "../../stores/toast";
@@ -47,13 +46,31 @@ import { Button, Field, FormError } from "../ui/Field";
 import { ExpressionsSection } from "./GuildExpressions";
 import { RoleIconEditor } from "./RoleIconEditor";
 import { GuildIcon } from "./GuildIcon";
+import { channelIcon } from "./ChannelIcon";
+import { TagBadge } from "./TagBadge";
 import { describeInvite, inviteLink, Select } from "./InviteDialog";
 
-type Section = "overview" | "roles" | "members" | "channels" | "expressions" | "invites" | "bans";
+type Section = "overview" | "roles" | "members" | "channels" | "expressions" | "tag" | "invites" | "bans";
 import { TemplateForm } from "./TemplateForm";
 
 const IMAGE_MAX = 8 * 1024 * 1024;
+const BANNER_MAX = 2 * 1024 * 1024;
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+
+/** Colours a server tag can wear. */
+const TAG_COLORS = [0x5865f2, 0xeb459e, 0x57f287, 0xfee75c, 0xed4245, 0x9b59b6, 0x00c2a8, 0xff7a00];
+
+/** Ready-made gradients for a community banner. */
+const BANNER_PRESETS: [number, number][] = [
+  [0x5865f2, 0xeb459e],
+  [0xff7a00, 0xffd166],
+  [0x00c2a8, 0x0088ff],
+  [0x9b5de5, 0xf15bb5],
+  [0xff4d6d, 0xffb03a],
+  [0x2ec4b6, 0x011627],
+];
+
+
 
 function errText(e: unknown): string {
   return e instanceof IpcError ? e.message : String(e);
@@ -69,6 +86,7 @@ function sectionsFor(g: Guild, owner: boolean): { id: Section; label: string; ic
     out.push({ id: "members", label: "Members", icon: UsersRound });
   if (has(p, "MANAGE_CHANNELS")) out.push({ id: "channels", label: "Channels", icon: ListTree });
   if (has(p, "MANAGE_EXPRESSIONS")) out.push({ id: "expressions", label: "Emoji and stickers", icon: Smile });
+  out.push({ id: "tag", label: "Server tag", icon: Tag });
   if (has(p, "MANAGE_GUILD")) out.push({ id: "invites", label: "Invites", icon: Link2 });
   if (has(p, "BAN_MEMBERS")) out.push({ id: "bans", label: "Bans", icon: Ban });
   return out;
@@ -180,6 +198,7 @@ export function GuildSettings({ guildId, onClose }: { guildId: string; onClose: 
             {current === "members" && <MembersSection guild={guild} />}
             {current === "channels" && <ChannelsSection guild={guild} />}
             {current === "expressions" && <ExpressionsSection guild={guild} />}
+            {current === "tag" && <ServerTagEditor guild={guild} />}
             {current === "invites" && <InvitesSection guild={guild} />}
             {current === "bans" && <BansSection guild={guild} />}
           </section>
@@ -206,10 +225,11 @@ function OverviewSection({ guild, owner, onGone }: { guild: Guild; owner: boolea
   const canEdit = has(guild.permissions, "MANAGE_GUILD");
   const [name, setName] = useState(guild.name);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<null | "name" | "icon">(null);
-  const [confirm, setConfirm] = useState<null | "delete" | "transfer" | "clear">(null);
+  const [busy, setBusy] = useState<null | "name" | "icon" | "banner">(null);
+  const [confirm, setConfirm] = useState<null | "delete" | "transfer" | "clear" | "clear_banner">(null);
   const [heir, setHeir] = useState("");
   const file = useRef<HTMLInputElement>(null);
+  const bannerFile = useRef<HTMLInputElement>(null);
   const members = useLive((s) => s.members[guild.id]);
   const others = Object.values(members?.byId ?? {}).filter((m) => m.user.id !== me?.id && !m.user.deleted);
 
@@ -243,6 +263,34 @@ function OverviewSection({ guild, owner, onGone }: { guild: Guild; owner: boolea
     setBusy(null);
   };
 
+  const uploadBanner = async (f: File | undefined) => {
+    if (!f) return;
+    setError(null);
+    if (f.type && !IMAGE_TYPES.includes(f.type)) return setError("Use a PNG, JPEG, WebP or GIF image.");
+    if (f.size > BANNER_MAX) return setError("Banners can be up to 2 MB.");
+    setBusy("banner");
+    try {
+      useLive.getState().putGuild(await api.uploadGuildBanner(guild.id, new Uint8Array(await f.arrayBuffer())));
+      toast.success("Banner updated.");
+    } catch (err) {
+      setError(errText(err));
+    }
+    setBusy(null);
+  };
+
+  const saveBannerColors = async (color: number, color2: number) => {
+    setError(null);
+    setBusy("banner");
+    try {
+      useLive.getState().putGuild(await api.setGuildBannerColors(guild.id, color, color2));
+    } catch (err) {
+      setError(errText(err));
+    }
+    setBusy(null);
+  };
+
+  const bannerSrc = mediaSrc(guild.banner_url);
+  const gradient = bannerGradient(guild.banner_color, guild.banner_color2);
   const heirMember = others.find((m) => m.user.id === heir);
 
   return (
@@ -273,6 +321,54 @@ function OverviewSection({ guild, owner, onGone }: { guild: Guild; owner: boolea
               tabIndex={-1}
               onChange={(e) => {
                 void upload(e.target.files?.[0]);
+                e.target.value = "";
+              }}
+            />
+          </div>
+          <div className="mt-6">
+            <h3 className="text-[0.9375rem] font-semibold">Banner</h3>
+            <p className="mt-0.5 text-sm text-muted">
+              A wide picture at the top of the channel list (GIFs stay animated), or a gradient.
+            </p>
+            <div
+              className="mt-3 h-24 w-full overflow-hidden rounded-xl bg-rail ring-1 ring-line"
+              style={bannerSrc ? undefined : gradient ? { backgroundImage: gradient } : undefined}
+            >
+              {bannerSrc && <img src={bannerSrc} alt="" className="h-full w-full object-cover" />}
+            </div>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button tone="ghost" busy={busy === "banner"} onClick={() => bannerFile.current?.click()}>
+                Upload banner
+              </Button>
+              {(guild.banner_url || gradient) && (
+                <Button tone="danger-outline" disabled={busy !== null} onClick={() => setConfirm("clear_banner")}>
+                  Remove banner
+                </Button>
+              )}
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-faint">Gradient presets</span>
+              {BANNER_PRESETS.map(([a, b]) => (
+                <button
+                  key={`${a}-${b}`}
+                  type="button"
+                  aria-label="Use this banner gradient"
+                  title="Use this gradient"
+                  disabled={busy !== null}
+                  onClick={() => void saveBannerColors(a, b)}
+                  className="size-7 rounded-full ring-1 ring-line hover:ring-2 hover:ring-accent"
+                  style={{ backgroundImage: bannerGradient(a, b) }}
+                />
+              ))}
+            </div>
+            <input
+              ref={bannerFile}
+              type="file"
+              accept={IMAGE_TYPES.join(",")}
+              className="hidden"
+              tabIndex={-1}
+              onChange={(e) => {
+                void uploadBanner(e.target.files?.[0]);
                 e.target.value = "";
               }}
             />
@@ -339,6 +435,18 @@ function OverviewSection({ guild, owner, onGone }: { guild: Guild; owner: boolea
           onConfirm={async () => useLive.getState().putGuild(await api.clearGuildIcon(guild.id))}
         />
       )}
+      {confirm === "clear_banner" && (
+        <ConfirmDialog
+          title="Remove the banner?"
+          body="The top of the channel list goes back to plain."
+          action="Remove"
+          onClose={() => setConfirm(null)}
+          onConfirm={async () => {
+            if (guild.banner_url) useLive.getState().putGuild(await api.clearGuildBanner(guild.id));
+            if (guild.banner_color) useLive.getState().putGuild(await api.setGuildBannerColors(guild.id, 0, 0));
+          }}
+        />
+      )}
       {confirm === "transfer" && heirMember && (
         <ConfirmDialog
           title={`Make ${memberName(heirMember, heirMember.user)} the owner?`}
@@ -371,6 +479,188 @@ function OverviewSection({ guild, owner, onGone }: { guild: Guild; owner: boolea
         />
       )}
     </div>
+  );
+}
+
+/**
+ * The community's server tag: a four-letter name, a badge and a colour.
+ * Members adopt it from here and it shows beside their name.
+ */
+function ServerTagEditor({ guild }: { guild: Guild }) {
+  const me = useMe();
+  const tag = guild.tags?.[0];
+  const member = useLive((s) => (me ? s.members[guild.id]?.byId[me.id] : undefined));
+  const canEdit = has(guild.permissions, "MANAGE_GUILD");
+  const [name, setName] = useState(tag?.name ?? "");
+  const [badge, setBadge] = useState<string>(tag?.badge ?? TAG_BADGES[0]);
+  const [color, setColor] = useState<number>(tag?.color ?? TAG_COLORS[0]);
+  const [enabled, setEnabled] = useState(tag?.enabled ?? true);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const shownColor = roleColor(color);
+
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const g = tag
+        ? await api.updateGuildTag(guild.id, tag.id, { name, color, badge, enabled })
+        : await api.createGuildTag(guild.id, name, color, badge);
+      useLive.getState().putGuild(g);
+    } catch (err) {
+      setError(errText(err));
+    }
+    setBusy(false);
+  };
+
+  const toggleEnabled = async (on: boolean) => {
+    setEnabled(on);
+    if (!tag) return;
+    setError(null);
+    try {
+      useLive.getState().putGuild(await api.updateGuildTag(guild.id, tag.id, { enabled: on }));
+    } catch (err) {
+      setEnabled(!on);
+      setError(errText(err));
+    }
+  };
+
+  const adopt = async () => {
+    if (!tag) return;
+    setError(null);
+    try {
+      const next = member?.tag_id === tag.id ? null : tag.id;
+      useLive.getState().putMember(guild.id, await api.equipGuildTag(guild.id, next));
+    } catch (err) {
+      setError(errText(err));
+    }
+  };
+
+  return (
+    <section className="mt-8 border-t border-line pt-6" aria-labelledby="tag-h">
+      <h3 id="tag-h" className="font-semibold">
+        Server tag
+      </h3>
+      <p className="mt-1 text-sm text-muted">
+        Create a tag that your community can display next to its members' names. Members choose it from their
+        profile.
+      </p>
+
+      {canEdit && (
+        <>
+          <label className="mt-4 flex items-center justify-between gap-3 rounded-lg bg-rail px-3 py-2.5 ring-1 ring-line">
+            <span className="text-sm font-medium">Enable server tag</span>
+            <input
+              type="checkbox"
+              checked={enabled}
+              onChange={(e) => void toggleEnabled(e.target.checked)}
+              className="size-4 accent-[var(--accent)]"
+            />
+          </label>
+
+          <div className="mt-4 flex flex-wrap items-end gap-4">
+            <Field
+              label="Choose name"
+              value={name}
+              maxLength={TAG_NAME_MAX}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="CREW"
+              className="w-40"
+              hint={`${TAG_NAME_MAX} characters at most: letters and numbers.`}
+            />
+            <div>
+              <p className="text-[0.8125rem] font-semibold text-muted">Preview</p>
+              <div className="mt-1.5 flex h-10 items-center gap-1.5 rounded-lg bg-rail px-3 ring-1 ring-line">
+                <TagBadge badge={badge} className="size-4" color={shownColor} />
+                <span className="text-sm font-semibold" style={{ color: shownColor }}>
+                  {name || "TAG"}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-4">
+            <p className="text-[0.8125rem] font-semibold text-muted">Choose badge</p>
+            <div className="mt-1.5 grid max-w-md grid-cols-6 gap-1.5">
+              {TAG_BADGES.map((b) => (
+                <button
+                  key={b}
+                  type="button"
+                  aria-label={b}
+                  aria-pressed={badge === b}
+                  onClick={() => setBadge(b)}
+                  className={clsx(
+                    "grid aspect-square place-items-center rounded-lg ring-1",
+                    badge === b ? "bg-hover ring-accent" : "bg-rail ring-line hover:bg-hover/60",
+                  )}
+                >
+                  <TagBadge badge={b} className="size-5" />
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-4">
+            <p className="text-[0.8125rem] font-semibold text-muted">Choose color</p>
+            <div className="mt-1.5 flex flex-wrap gap-2">
+              {TAG_COLORS.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  aria-label={`Colour ${c.toString(16)}`}
+                  aria-pressed={color === c}
+                  onClick={() => setColor(c)}
+                  className={clsx(
+                    "grid size-8 place-items-center rounded-full ring-2",
+                    color === c ? "ring-accent" : "ring-transparent hover:ring-line",
+                  )}
+                  style={{ backgroundColor: roleColor(c) }}
+                >
+                  <TagBadge badge={badge} className="size-4 text-white/90" />
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-4">
+            <Button busy={busy} disabled={!name.trim()} onClick={() => void save()}>
+              {tag ? "Save server tag" : "Create server tag"}
+            </Button>
+          </div>
+        </>
+      )}
+
+      {tag && tag.enabled !== false && (
+        <div className="mt-5 flex flex-col gap-3 rounded-xl bg-rail p-3 ring-1 ring-line sm:flex-row sm:items-center">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <span className="text-sm text-muted">Your name here</span>
+            <span
+              className="flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-semibold"
+              style={{
+                color: roleColor(tag.color ?? null),
+                backgroundColor: `${roleColor(tag.color ?? null) ?? "#888"}26`,
+              }}
+            >
+              <TagBadge badge={tag.badge} className="size-3" />
+              {tag.name}
+            </span>
+          </div>
+          <Button
+            tone={member?.tag_id === tag.id ? "ghost" : "primary"}
+            className="h-8 px-3"
+            onClick={() => void adopt()}
+          >
+            {member?.tag_id === tag.id ? "Remove tag" : "Adopt tag"}
+          </Button>
+        </div>
+      )}
+      {!tag && !canEdit && <p className="mt-3 text-sm text-muted">This community hasn't set up a server tag.</p>}
+      {error && (
+        <div className="mt-3">
+          <FormError message={error} />
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -928,7 +1218,7 @@ function ChannelsSection({ guild }: { guild: Guild }) {
   const row = (c: GuildChannel) => {
     const group = guild.channels.filter((x) => groupKey(x) === groupKey(c));
     const i = group.findIndex((x) => x.id === c.id);
-    const Icon = c.kind === "text" ? Hash : c.kind === "voice" ? Volume2 : Folder;
+    const Icon = channelIcon(c.kind);
     return (
       <li key={c.id} className={clsx("flex items-center gap-2 rounded-lg py-1.5 pr-1 pl-2", c.kind === "category" ? "mt-3 bg-rail" : c.parent_id ? "ml-6" : "")}>
         <Icon className="size-4 shrink-0 text-faint" />

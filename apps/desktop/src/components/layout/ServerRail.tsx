@@ -1,12 +1,16 @@
 import clsx from "clsx";
-import { Link2, Plus } from "lucide-react";
+import { Bell, CheckCheck, Link2, Plus, Settings } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useState } from "react";
 import { useNarrow } from "../../lib/media";
+import { contextMenuAt, useLongPress } from "../../lib/longPress";
 import { dmBadge, guildBadge, useLive } from "../../stores/live";
 import { PingBadge } from "../notifications/PingBadge";
 import { CreateGuildDialog } from "../guild/CreateGuildDialog";
 import { GuildIcon } from "../guild/GuildIcon";
+import { GuildSettings } from "../guild/GuildSettings";
+import { NotificationDialog } from "../notifications/NotificationDialog";
+import { ActionMenu } from "../ui/ActionMenu";
 import { EchoMark } from "../ui/Logo";
 import { Tooltip } from "../ui/Tooltip";
 
@@ -24,7 +28,11 @@ export function ServerRail() {
   const dmPings = dmBadges.reduce((t, b) => t + b.pings, 0);
   const narrow = useNarrow();
   const [dialog, setDialog] = useState<"create" | "join" | null>(null);
+  const [menu, setMenu] = useState<{ guildId: string; at: { x: number; y: number } } | null>(null);
+  const [notify, setNotify] = useState<string | null>(null);
+  const [settings, setSettings] = useState<string | null>(null);
   const { openGuild, openHome } = useLive.getState();
+  const menuGuild = menu ? guilds[menu.guildId] : undefined;
 
   return (
     <nav
@@ -50,6 +58,7 @@ export function ServerRail() {
                 unread={badge.unread || badge.pings > 0}
                 pings={badge.pings}
                 onClick={() => openGuild(id, !narrow)}
+                onMenu={(at) => setMenu({ guildId: id, at })}
                 image
               >
                 <GuildIcon guild={g} size={48} />
@@ -62,6 +71,35 @@ export function ServerRail() {
       <RailAction icon={Plus} label="Create a community" onClick={() => setDialog("create")} />
       <RailAction icon={Link2} label="Join with an invite" onClick={() => setDialog("join")} />
       {dialog && <CreateGuildDialog initial={dialog} onClose={() => setDialog(null)} />}
+      {menu && menuGuild && (
+        <ActionMenu
+          at={menu.at}
+          title={menuGuild.name}
+          onClose={() => setMenu(null)}
+          actions={[
+            {
+              label: "Mark as read",
+              icon: CheckCheck,
+              onSelect: () => {
+                const { markRead } = useLive.getState();
+                for (const c of menuGuild.channels) if (c.kind !== "category") markRead(c.id);
+              },
+            },
+            { label: "Notification settings", icon: Bell, onSelect: () => setNotify(menuGuild.id) },
+          ]}
+          more={[{ label: "Community settings", icon: Settings, onSelect: () => setSettings(menuGuild.id) }]}
+        />
+      )}
+      {notify && guilds[notify] && (
+        <NotificationDialog
+          scope="guild"
+          id={notify}
+          title={guilds[notify].name}
+          inherits="All messages"
+          onClose={() => setNotify(null)}
+        />
+      )}
+      {settings && <GuildSettings guildId={settings} onClose={() => setSettings(null)} />}
     </nav>
   );
 }
@@ -73,6 +111,7 @@ function RailItem({
   pings = 0,
   image,
   onClick,
+  onMenu,
   children,
 }: {
   label: string;
@@ -83,8 +122,11 @@ function RailItem({
   /** Content fills the button (an icon image) rather than sitting on the accent. */
   image?: boolean;
   onClick: () => void;
+  /** Right click or long press, with where it happened. */
+  onMenu?: (at: { x: number; y: number }) => void;
   children: React.ReactNode;
 }) {
+  const longPress = useLongPress((at) => onMenu?.(at));
   return (
     <Tooltip label={label} side="right">
       <div className="relative">
@@ -101,6 +143,8 @@ function RailItem({
           aria-label={pings && !active ? `${label}, ${pings} mentions` : unread && !active ? `${label}, unread messages` : label}
           aria-current={active ? "page" : undefined}
           onClick={onClick}
+          onContextMenu={onMenu ? (e) => onMenu(contextMenuAt(e)) : undefined}
+          {...(onMenu ? longPress : {})}
           className={clsx(
             "grid size-12 place-items-center overflow-hidden transition-[border-radius,background-color,color] duration-200",
             active ? "rounded-2xl" : "rounded-3xl hover:rounded-2xl",

@@ -2,6 +2,7 @@ import { useEffect, useMemo } from "react";
 import { roleColor } from "../../lib/permissions";
 import type { Candidate } from "../../lib/mentions";
 import { memberName, nameOf, useLive } from "../../stores/live";
+import { isTextKind } from "../../lib/types";
 import { useMe } from "../../stores/auth";
 import type { ChatTarget } from "./ChatView";
 
@@ -47,7 +48,7 @@ export function useMentionPool(target: ChatTarget): Candidate[] {
         if (m.user.id !== me?.id) out.push(person(m.user.id, m.user.username, memberName(m, m.user)));
       }
       for (const c of guild.channels) {
-        if (c.kind === "text") {
+        if (isTextKind(c.kind)) {
           out.push({ kind: "channel", label: c.name, insert: `#${c.name}`, token: `<#${c.id}>`, hint: c.topic ?? undefined, pingable: false });
         }
       }

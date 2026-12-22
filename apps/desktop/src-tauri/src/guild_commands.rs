@@ -663,3 +663,79 @@ pub async fn guild_sticker_update(state: State<'_, DesktopState>, req: StickerAr
 pub async fn guild_sticker_delete(state: State<'_, DesktopState>, req: StickerArgs) -> IpcResult<Guild> {
     Ok(state.auth.manager().await.delete_sticker(req.guild_id, req.sticker_id).await?)
 }
+
+// ───────────────────── banner and tags ─────────────────────
+
+#[derive(Deserialize)]
+pub struct GuildRef {
+    guild_id: Snowflake,
+}
+
+/// New banner. Body: picture bytes (a GIF stays animated); header `x-echo-guild`.
+#[tauri::command]
+pub async fn guild_banner_set(state: State<'_, DesktopState>, request: tauri::ipc::Request<'_>) -> IpcResult<Guild> {
+    let guild = header_id(&request, "x-echo-guild")?;
+    let bytes = picture(&request)?.clone();
+    Ok(state.auth.manager().await.upload_guild_banner(guild, bytes).await?)
+}
+
+#[tauri::command]
+pub async fn guild_banner_clear(state: State<'_, DesktopState>, req: GuildRef) -> IpcResult<Guild> {
+    Ok(state.auth.manager().await.clear_guild_banner(req.guild_id).await?)
+}
+
+#[derive(Deserialize)]
+pub struct BannerColorsArgs {
+    guild_id: Snowflake,
+    color: u32,
+    color2: u32,
+}
+
+#[tauri::command]
+pub async fn guild_banner_colors(state: State<'_, DesktopState>, req: BannerColorsArgs) -> IpcResult<Guild> {
+    Ok(state.auth.manager().await.set_guild_banner_colors(req.guild_id, req.color, req.color2).await?)
+}
+
+#[derive(Deserialize)]
+pub struct TagArgs {
+    guild_id: Snowflake,
+    tag_id: Option<Snowflake>,
+    name: Option<String>,
+    color: Option<u32>,
+    badge: Option<String>,
+    enabled: Option<bool>,
+}
+
+#[tauri::command]
+pub async fn guild_tag_create(state: State<'_, DesktopState>, req: TagArgs) -> IpcResult<Guild> {
+    let name = req.name.unwrap_or_default();
+    Ok(state
+        .auth
+        .manager()
+        .await
+        .create_guild_tag(req.guild_id, &name, req.color, req.badge.as_deref())
+        .await?)
+}
+
+#[tauri::command]
+pub async fn guild_tag_update(state: State<'_, DesktopState>, req: TagArgs) -> IpcResult<Guild> {
+    let tag = req.tag_id.ok_or_else(|| IpcError::new("bad_request", "Missing tag id."))?;
+    let body = echo_shared::api::UpdateGuildTagRequest {
+        name: req.name,
+        color: req.color,
+        badge: req.badge,
+        enabled: req.enabled,
+    };
+    Ok(state.auth.manager().await.update_guild_tag(req.guild_id, tag, &body).await?)
+}
+
+#[tauri::command]
+pub async fn guild_tag_delete(state: State<'_, DesktopState>, req: TagArgs) -> IpcResult<Guild> {
+    let tag = req.tag_id.ok_or_else(|| IpcError::new("bad_request", "Missing tag id."))?;
+    Ok(state.auth.manager().await.delete_guild_tag(req.guild_id, tag).await?)
+}
+
+#[tauri::command]
+pub async fn guild_tag_equip(state: State<'_, DesktopState>, req: TagArgs) -> IpcResult<GuildMember> {
+    Ok(state.auth.manager().await.equip_guild_tag(req.guild_id, req.tag_id).await?)
+}

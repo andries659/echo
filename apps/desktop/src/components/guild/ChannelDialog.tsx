@@ -1,15 +1,34 @@
 import clsx from "clsx";
-import { Check, Hash, Minus, Plus, Trash2, Volume2, X, Folder } from "lucide-react";
+import { Check, Minus, Plus, Trash2, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { api, IpcError } from "../../lib/ipc";
 import { contains, has, PERM_GROUPS, roleColor, withBit, type PermName } from "../../lib/permissions";
-import type { ChannelKind, Guild, GuildChannel, Overwrite, OverwriteKind } from "../../lib/types";
+import { isTextKind, type ChannelKind, type Guild, type GuildChannel, type Overwrite, type OverwriteKind } from "../../lib/types";
 import { memberName, useLive } from "../../stores/live";
 import { ConfirmDialog, Dialog } from "../ui/Dialog";
 import { Button, Field, FormError } from "../ui/Field";
+import { channelIcon } from "./ChannelIcon";
 import { Select } from "./InviteDialog";
 
-const KIND_LABEL: Record<ChannelKind, string> = { text: "Text channel", voice: "Voice channel", category: "Category" };
+const KIND_LABEL: Record<ChannelKind, string> = {
+  text: "Text channel",
+  voice: "Voice channel",
+  category: "Category",
+  announcement: "Announcement channel",
+  rules: "Rules channel",
+  forum: "Forum channel",
+};
+
+const KIND_HINT: Record<ChannelKind, string> = {
+  text: "Messages and conversation.",
+  voice: "Talking together, up to 8 people.",
+  category: "Groups channels together.",
+  announcement: "News for everyone; members read it.",
+  rules: "Your community's rules, in one place.",
+  forum: "Conversation as a list of posts.",
+};
+
+const CREATE_KINDS: ChannelKind[] = ["text", "voice", "announcement", "rules", "forum"];
 
 /**
  * Create a channel or category, or edit one: its name and topic, its
@@ -55,7 +74,7 @@ function CreateChannel({
       const g = await api.createChannel(guild.id, name, kind, kind === "category" ? null : parent || null);
       useLive.getState().putGuild(g);
       const made = g.channels.find((c) => !before.has(c.id));
-      if (made?.kind === "text") useLive.getState().openGuildChannel(g.id, made.id);
+      if (made && isTextKind(made.kind)) useLive.getState().openGuildChannel(g.id, made.id);
       onClose();
     } catch (err) {
       setError(err instanceof IpcError ? err.message : String(err));
@@ -80,24 +99,25 @@ function CreateChannel({
           <fieldset>
             <legend className="text-[0.8125rem] font-semibold text-muted">Type</legend>
             <div className="mt-1.5 flex flex-col gap-1.5">
-              {(["text", "voice"] as const).map((k) => (
-                <label
-                  key={k}
-                  className={clsx(
-                    "flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 ring-1",
-                    kind === k ? "bg-hover ring-accent" : "bg-rail ring-line hover:bg-hover/60",
-                  )}
-                >
-                  <input type="radio" name="kind" checked={kind === k} onChange={() => setKind(k)} className="sr-only" />
-                  {k === "text" ? <Hash className="size-5 text-muted" /> : <Volume2 className="size-5 text-muted" />}
-                  <span className="flex-1">
-                    <span className="block text-[0.9375rem] font-medium">{KIND_LABEL[k]}</span>
-                    <span className="block text-xs text-faint">
-                      {k === "text" ? "Messages and conversation." : "Talking together, up to 8 people."}
+              {CREATE_KINDS.map((k) => {
+                const Icon = channelIcon(k);
+                return (
+                  <label
+                    key={k}
+                    className={clsx(
+                      "flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 ring-1",
+                      kind === k ? "bg-hover ring-accent" : "bg-rail ring-line hover:bg-hover/60",
+                    )}
+                  >
+                    <input type="radio" name="kind" checked={kind === k} onChange={() => setKind(k)} className="sr-only" />
+                    <Icon className="size-5 text-muted" />
+                    <span className="flex-1">
+                      <span className="block text-[0.9375rem] font-medium">{KIND_LABEL[k]}</span>
+                      <span className="block text-xs text-faint">{KIND_HINT[k]}</span>
                     </span>
-                  </span>
-                </label>
-              ))}
+                  </label>
+                );
+              })}
             </div>
           </fieldset>
         )}
@@ -110,8 +130,8 @@ function CreateChannel({
             setError(null);
           }}
           error={error}
-          placeholder={kind === "text" ? "new-channel" : kind === "voice" ? "Hangout" : "Projects"}
-          hint={kind === "text" ? "Text channel names are lowercase, with dashes for spaces." : undefined}
+          placeholder={isTextKind(kind) ? "new-channel" : kind === "voice" ? "Hangout" : "Projects"}
+          hint={isTextKind(kind) ? "Text channel names are lowercase, with dashes for spaces." : undefined}
           autoComplete="off"
         />
         {kind !== "category" && categories.length > 0 && (
@@ -135,7 +155,7 @@ function EditChannel({ guild, channel, onClose }: { guild: Guild; channel: Guild
   const live = useLive((s) => s.guilds[guild.id]?.channels.find((c) => c.id === channel.id)) ?? channel;
   const canPerms = has(guild.permissions, "MANAGE_ROLES");
   const [tab, setTab] = useState<"overview" | "permissions">("overview");
-  const Icon = live.kind === "text" ? Hash : live.kind === "voice" ? Volume2 : Folder;
+  const Icon = channelIcon(live.kind);
   return (
     <Dialog title={`Edit ${live.kind === "category" ? "category" : "channel"}`} description={
       <span className="inline-flex items-center gap-1"><Icon className="size-3.5" />{live.name}</span>
@@ -175,7 +195,7 @@ function Overview({ channel, onClose }: { channel: GuildChannel; onClose: () => 
   const [field, setField] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
-  const text = channel.kind === "text";
+  const text = isTextKind(channel.kind);
   const dirty = name !== channel.name || (text && topic !== (channel.topic ?? ""));
 
   const save = async (e: React.FormEvent) => {
@@ -241,7 +261,7 @@ function Overview({ channel, onClose }: { channel: GuildChannel; onClose: () => 
           body={
             channel.kind === "category"
               ? "The category goes; its channels stay, without a category."
-              : channel.kind === "text"
+              : isTextKind(channel.kind)
                 ? "Every message in it is deleted for everyone. This can't be undone."
                 : "The voice channel is removed for everyone."
           }
@@ -418,7 +438,7 @@ function OverwriteEditor({
       </p>
       <div className="max-h-[50vh] overflow-y-auto pr-1">
         {PERM_GROUPS.map((group) => {
-          const perms = group.perms.filter((p) => p.channel && (channel.kind !== "text" || !p.voice) && (channel.kind !== "voice" || !["SEND_MESSAGES", "READ_HISTORY", "ATTACH_FILES", "ADD_REACTIONS", "MENTION_EVERYONE", "MANAGE_MESSAGES"].includes(p.name)));
+          const perms = group.perms.filter((p) => p.channel && (!isTextKind(channel.kind) || !p.voice) && (channel.kind !== "voice" || !["SEND_MESSAGES", "READ_HISTORY", "ATTACH_FILES", "ADD_REACTIONS", "MENTION_EVERYONE", "MANAGE_MESSAGES"].includes(p.name)));
           if (perms.length === 0) return null;
           return (
             <section key={group.title} className="mb-4">

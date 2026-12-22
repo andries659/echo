@@ -3,9 +3,10 @@ import { Ban, MessageSquare, UserPlus } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { api, IpcError } from "../../lib/ipc";
-import { roleFill } from "../../lib/permissions";
+import { roleColor, roleFill } from "../../lib/permissions";
 import type { UserProfile } from "../../lib/types";
 import { RoleIcon } from "../guild/RoleIcon";
+import { TagBadge } from "../guild/TagBadge";
 import { useMe } from "../../stores/auth";
 import { nameOf, useLive } from "../../stores/live";
 import { PRESENCE_LABEL, useActivity, usePresence } from "../../stores/presence";
@@ -188,6 +189,15 @@ export function ProfileCard({
   const bio = isMe ? (me?.bio ?? null) : profile.bio;
   const bannerUrl = isMe ? (me?.banner_url ?? null) : profile.banner_url;
 
+  const equipTag = async (tagId: string | null) => {
+    if (!guildId) return;
+    try {
+      useLive.getState().putMember(guildId, await api.equipGuildTag(guildId, tagId));
+    } catch (e) {
+      toast.error(e instanceof IpcError ? e.message : String(e));
+    }
+  };
+
   const run = async (f: () => Promise<unknown>, done?: string) => {
     setBusy(true);
     try {
@@ -249,6 +259,46 @@ export function ProfileCard({
                 </li>
               ))}
             </ul>
+          </div>
+        )}
+        {guild && member && isMe && !user.deleted && (guild.tags?.length ?? 0) > 0 && (
+          <div className="mt-3 border-t border-line pt-3">
+            <p className="text-xs font-semibold text-faint">Your tag in {guild.name}</p>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => equipTag(null)}
+                aria-pressed={!member.tag_id}
+                className={clsx(
+                  "rounded-md px-2 py-0.5 text-xs font-medium ring-1",
+                  !member.tag_id ? "bg-hover ring-accent" : "text-muted ring-line hover:bg-hover",
+                )}
+              >
+                None
+              </button>
+              {guild
+                .tags!.filter((t) => t.enabled !== false)
+                .map((t) => {
+                  const c = roleColor(t.color ?? null);
+                  const active = member.tag_id === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => equipTag(t.id)}
+                      aria-pressed={active}
+                      className={clsx(
+                        "flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium ring-1",
+                        active ? "ring-accent" : "ring-line hover:brightness-125",
+                      )}
+                      style={c ? { color: c, backgroundColor: `${c}1f` } : undefined}
+                    >
+                      <TagBadge badge={t.badge} className="size-3" />
+                      {t.name}
+                    </button>
+                  );
+                })}
+            </div>
           </div>
         )}
         <div className="mt-3 border-t border-line pt-3">

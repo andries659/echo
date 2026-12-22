@@ -1,9 +1,10 @@
 import clsx from "clsx";
 import { useState } from "react";
 import { mediaSrc } from "../../lib/ipc";
-import { topIcon } from "../../lib/permissions";
+import { roleColor, topIcon } from "../../lib/permissions";
 import type { Role } from "../../lib/types";
 import { useLive } from "../../stores/live";
+import { TagBadge } from "./TagBadge";
 
 /** A role's icon, a picture or an emoji, sized to sit beside text. Draws nothing if the role has none. */
 export function RoleIcon({ role, className }: { role: Pick<Role, "name" | "icon_url" | "icon_emoji">; className?: string }) {
@@ -37,4 +38,42 @@ export function MemberRoleIcon({ guildId, userId, className }: { guildId: string
     return g && m ? topIcon(g, m.roles) : undefined;
   });
   return role ? <RoleIcon role={role} className={className} /> : null;
+}
+
+/**
+ * Someone's most senior role that has a colour, if their roles in this
+ * community are known. Returns the role itself (a stable object from the
+ * store), so callers can pass it to `roleNameStyle`.
+ */
+export function useMemberColorRole(guildId?: string, userId?: string): Role | undefined {
+  return useLive((s) => {
+    if (!guildId || !userId) return undefined;
+    const g = s.guilds[guildId];
+    const m = s.members[guildId]?.byId[userId];
+    return g && m ? g.roles.find((r) => r.color && m.roles.includes(r.id)) : undefined;
+  });
+}
+
+/** The tag someone equipped in this community, drawn as a small chip. */
+export function MemberTag({ guildId, userId, className }: { guildId: string; userId: string; className?: string }) {
+  const tag = useLive((s) => {
+    const g = s.guilds[guildId];
+    const m = s.members[guildId]?.byId[userId];
+    return g && m?.tag_id ? g.tags?.find((t) => t.id === m.tag_id) : undefined;
+  });
+  if (!tag || tag.enabled === false) return null;
+  const color = roleColor(tag.color ?? null);
+  return (
+    <span
+      className={clsx(
+        "inline-flex max-w-24 shrink-0 items-center gap-1 truncate rounded px-1.5 py-px text-[0.6875rem] font-semibold leading-4",
+        className,
+      )}
+      style={color ? { color, backgroundColor: `${color}26` } : { backgroundColor: "var(--hover)" }}
+      title={tag.name}
+    >
+      <TagBadge badge={tag.badge} className="size-3 shrink-0" />
+      <span className="truncate">{tag.name}</span>
+    </span>
+  );
 }

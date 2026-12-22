@@ -55,7 +55,7 @@ export function NotificationDialog({
   const levels: { id: NotificationLevel | "default"; label: string; help?: string }[] = [
     { id: "default", label: "Default", help: `${inherits} (also removes a mute)` },
     { id: "all", label: "All messages" },
-    ...(dm ? [] : [{ id: "mentions" as const, label: "Only mentions", help: "Your name, your roles, @everyone and replies to you" }]),
+    ...(dm ? [] : [{ id: "mentions" as const, label: "Only mentions", help: "Sounds and pop-ups only for your name, your roles, @everyone and replies to you. Other messages just mark the channel unread." }]),
     { id: "nothing", label: "Nothing", help: "No sounds, notifications or badges" },
   ];
   const current = o ? o.level : "default";

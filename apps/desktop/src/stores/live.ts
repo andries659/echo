@@ -19,6 +19,7 @@ import type {
   RelationshipKind,
   NotificationSettings,
 } from "../lib/types";
+import { isTextKind } from "../lib/types";
 import { has } from "../lib/permissions";
 import { pingsMe, segments } from "../lib/mentions";
 import { effective, quiet, showsPings, showsUnread } from "../lib/notifications";
@@ -188,7 +189,7 @@ export function dmBadge(d: DmChannel, n: NotificationSettings | null): Badge {
 }
 
 export function channelBadge(c: GuildChannel, n: NotificationSettings | null): Badge {
-  if (c.kind !== "text") return { unread: false, pings: 0 };
+  if (!isTextKind(c.kind)) return { unread: false, pings: 0 };
   const e = effective(n, c.guild_id, c.id);
   return { unread: showsUnread(e) && isUnread(c), pings: showsPings(e) ? (c.mention_count ?? 0) : 0 };
 }
@@ -205,7 +206,7 @@ export function isUnread(dm: { last_message_id: string | null; last_read_id: str
 
 /** A text channel with messages you haven't read. */
 export function channelUnread(c: GuildChannel): boolean {
-  return c.kind === "text" && isUnread(c);
+  return isTextKind(c.kind) && isUnread(c);
 }
 
 export function guildUnread(g: Guild): boolean {
@@ -226,8 +227,8 @@ export function findGuildChannel(
 
 /** Where to land in a community: the remembered channel if still visible, else the first text channel. */
 function landingChannel(g: Guild, remembered: string | undefined): string | null {
-  if (remembered && g.channels.some((c) => c.id === remembered && c.kind === "text")) return remembered;
-  return g.channels.find((c) => c.kind === "text")?.id ?? null;
+  if (remembered && g.channels.some((c) => c.id === remembered && isTextKind(c.kind))) return remembered;
+  return g.channels.find((c) => isTextKind(c.kind))?.id ?? null;
 }
 
 /** Copy a channel field from `f` into whichever guild owns `channelId`. */

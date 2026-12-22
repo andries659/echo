@@ -30,7 +30,9 @@ import { EmbedList } from "./Embeds";
 import { MessageText } from "./MessageText";
 import { useUploads } from "./useUploads";
 import { CustomEmoji } from "./CustomEmoji";
-import { MemberRoleIcon } from "../guild/RoleIcon";
+import { EmojiInfo } from "./EmojiInfo";
+import { MemberRoleIcon, MemberTag, useMemberColorRole } from "../guild/RoleIcon";
+import { roleNameStyle } from "../../lib/permissions";
 import { EmojiPicker, StickerImage } from "./EmojiPicker";
 import { ReactionBar } from "./Reactions";
 import { useAllEmoji } from "../../lib/useEmoji";
@@ -322,6 +324,7 @@ function MessageRow({
   const pickerBtn = useRef<HTMLButtonElement>(null);
   const me = useMe();
   const author = useLive((s) => s.users[m.author.id]) ?? m.author;
+  const nameStyle = roleNameStyle(useMemberColorRole(target.guildId, author.id));
   const editing = useLive((s) => s.editing === m.id);
   const setEditing = (on: boolean) => useLive.getState().setEditing(on ? m.id : null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -380,9 +383,10 @@ function MessageRow({
         {!grouped && (
           <p className="flex items-baseline gap-2">
             <ProfileTrigger userId={author.id} guildId={target.guildId} className="rounded font-semibold hover:underline">
-              {nameOf(author)}
+              <span style={nameStyle}>{nameOf(author)}</span>
             </ProfileTrigger>
             {target.guildId && <MemberRoleIcon guildId={target.guildId} userId={author.id} className="self-center text-sm" />}
+            {target.guildId && <MemberTag guildId={target.guildId} userId={author.id} className="self-center" />}
             <time dateTime={new Date(time).toISOString()} title={fullFmt.format(time)} className="text-xs text-faint">
               {m.pending
                 ? "Sending…"
@@ -404,9 +408,11 @@ function MessageRow({
         )}
         {!editing && !!m.attachments?.length && <AttachmentList attachments={m.attachments} />}
         {!editing && m.sticker && (
-          <div className="mt-1 size-36">
-            <StickerImage url={m.sticker.image_url} name={m.sticker.name} />
-          </div>
+          <EmojiInfo kind="sticker" item={m.sticker} block>
+            <div className="mt-1 size-36">
+              <StickerImage url={m.sticker.image_url} name={m.sticker.name} />
+            </div>
+          </EmojiInfo>
         )}
         {!editing && !!m.embeds?.length && <EmbedList embeds={m.embeds} />}
         {real && !!m.reactions?.length && (

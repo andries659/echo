@@ -1,5 +1,5 @@
 import { Hash } from "lucide-react";
-import { memo } from "react";
+import { memo, useMemo, useState } from "react";
 import type { GuildEmoji } from "../../lib/types";
 import { api, IpcError } from "../../lib/ipc";
 import { linkify } from "../../lib/links";
@@ -10,6 +10,11 @@ import { emojiOnly } from "../../lib/emoji";
 import { CustomEmoji } from "./CustomEmoji";
 import { RoleIcon } from "../guild/RoleIcon";
 import { memberName, nameOf, useLive } from "../../stores/live";
+import { isTextKind } from "../../lib/types";
+import { channelIcon } from "../guild/ChannelIcon";
+import { ProfileTrigger } from "../profile/ProfilePopover";
+import { Dialog } from "../ui/Dialog";
+import { PresenceAvatar } from "../presence/StatusIcon";
 
 const chip =
   "rounded px-1 font-medium bg-accent/15 text-accent hover:bg-accent/25 hover:underline align-baseline";
@@ -41,7 +46,7 @@ export const MessageText = memo(function MessageText({
               <Linked key={i} text={s.text} />
             );
           case "emoji":
-            return <CustomEmoji key={i} name={s.name} id={s.id} emojis={emojis} big={jumbo} />;
+            return <CustomEmoji key={i} name={s.name} id={s.id} emojis={emojis} big={jumbo} info />;
           case "everyone":
             return (
               <span key={i} className={chip}>
@@ -94,24 +99,68 @@ function UserMention({ id, guildId }: { id: string; guildId?: string }) {
   const user = useLive((s) => s.users[id] ?? s.dms[Object.keys(s.dms).find((k) => s.dms[k].recipient.id === id) ?? ""]?.recipient);
   const member = useLive((s) => (guildId ? s.members[guildId]?.byId[id] : undefined));
   const name = member ? memberName(member, member.user) : user ? nameOf(user) : null;
-  return <span className={chip}>@{name ?? "unknown user"}</span>;
+  if (!name) return <span className={chip}>@unknown user</span>;
+  return (
+    <ProfileTrigger userId={id} guildId={guildId} className={chip}>
+      @{name}
+    </ProfileTrigger>
+  );
 }
 
 function RoleMention({ id, guildId }: { id: string; guildId?: string }) {
   const role = useLive((s) => (guildId ? s.guilds[guildId]?.roles.find((r) => r.id === id) : undefined));
+  const byId = useLive((s) => (guildId ? s.members[guildId]?.byId : undefined));
+  const [open, setOpen] = useState(false);
   const color = roleColor(role?.color ?? null);
+  const members = useMemo(
+    () =>
+      Object.values(byId ?? {})
+        .filter((m) => m.roles.includes(id))
+        .sort((a, b) => memberName(a, a.user).localeCompare(memberName(b, b.user))),
+    [byId, id],
+  );
   return (
-    <span className={chip} style={color ? { color, backgroundColor: `${color}26` } : undefined}>
-      {role && <RoleIcon role={role} className="mr-0.5 align-[-0.1em] text-[0.9em]" />}
-      {/* A gradient role: the name carries it, the chip keeps the first colour. */}
-      <span style={role?.color2 ? roleNameStyle(role) : undefined}>@{role?.name ?? "deleted role"}</span>
-    </span>
+    <>
+      <button
+        type="button"
+        className={chip}
+        style={color ? { color, backgroundColor: `${color}26` } : undefined}
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+      >
+        {role && <RoleIcon role={role} className="mr-0.5 align-[-0.1em] text-[0.9em]" />}
+        {/* A gradient role: the name carries it, the chip keeps the first colour. */}
+        <span style={role?.color2 ? roleNameStyle(role) : undefined}>@{role?.name ?? "deleted role"}</span>
+      </button>
+      {open && (
+        <Dialog
+          title={`@${role?.name ?? "role"}`}
+          description={`${members.length} ${members.length === 1 ? "member has" : "members have"} this role`}
+          onClose={() => setOpen(false)}
+          width={380}
+        >
+          {members.length === 0 ? (
+            <p className="text-sm text-muted">No members have this role right now.</p>
+          ) : (
+            <ul className="max-h-[60vh] overflow-y-auto">
+              {members.map((m) => (
+                <li key={m.user.id} className="flex items-center gap-2.5 rounded-md px-1 py-1.5">
+                  <PresenceAvatar user={m.user} size={28} />
+                  <span className="min-w-0 truncate text-sm font-medium">{memberName(m, m.user)}</span>
+                  <span className="ml-auto shrink-0 truncate text-xs text-faint">@{m.user.username}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Dialog>
+      )}
+    </>
   );
 }
 
 function ChannelMention({ id, guildId }: { id: string; guildId?: string }) {
   const channel = useLive((s) => (guildId ? s.guilds[guildId]?.channels.find((c) => c.id === id) : undefined));
-  if (!channel || channel.kind !== "text" || !guildId) {
+  if (!channel || !isTextKind(channel.kind) || !guildId) {
     return (
       <span className="rounded bg-hover/60 px-1 text-muted">
         <Hash className="-mt-0.5 inline size-3.5" />
@@ -119,13 +168,14 @@ function ChannelMention({ id, guildId }: { id: string; guildId?: string }) {
       </span>
     );
   }
+  const Icon = channelIcon(channel.kind);
   return (
     <button
       type="button"
       className={chip}
       onClick={() => useLive.getState().openGuildChannel(guildId, channel.id)}
     >
-      <Hash className="-mt-0.5 inline size-3.5" />
+      <Icon className="-mt-0.5 inline size-3.5" />
       {channel.name}
     </button>
   );

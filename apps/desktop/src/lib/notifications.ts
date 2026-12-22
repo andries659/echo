@@ -41,9 +41,12 @@ export function quiet(e: Effective): boolean {
   return e.muted || e.level === "nothing";
 }
 
-/** Show the plain "unread" mark (only when you asked for every message). */
+/**
+ * Show the plain "unread" mark: for every message, and also for "only mentions" (those channels still
+ * show that something new is there, they just don't make a sound, pop up or count it as a ping).
+ */
 export function showsUnread(e: Effective): boolean {
-  return !e.muted && e.level === "all";
+  return !e.muted && e.level !== "nothing";
 }
 
 /** Show a count of pings. */

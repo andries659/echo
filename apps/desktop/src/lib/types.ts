@@ -334,7 +334,10 @@ export interface LiveSnapshot {
 /** A permission bitfield. Bits go up to 40, so use lib/permissions.ts, not `&`. */
 export type Permissions = number;
 
-export type ChannelKind = "text" | "voice" | "category";
+export type ChannelKind = "text" | "voice" | "category" | "announcement" | "rules" | "forum";
+
+/** Channels that hold messages (everything but voice channels and categories). */
+export const isTextKind = (k: ChannelKind): boolean => k !== "voice" && k !== "category";
 
 export interface Role {
   /** `@everyone`'s id is the guild id. */
@@ -381,10 +384,22 @@ export interface GuildChannel {
   overwrites: Overwrite[];
 }
 
+/** Which community an emoji is from (only on emoji that come with a message or reaction). */
+export interface EmojiGuild {
+  id: string;
+  name: string;
+  icon_url: string | null;
+}
+
 export interface Guild {
   id: string;
   name: string;
   icon_url: string | null;
+  /** An uploaded banner picture, possibly an animated GIF. */
+  banner_url?: string | null;
+  /** A gradient banner from this colour to `banner_color2`. */
+  banner_color?: number | null;
+  banner_color2?: number | null;
   owner_id: string;
   /** Most senior first, `@everyone` last. */
   roles: Role[];
@@ -398,6 +413,16 @@ export interface Guild {
   /** Custom emoji and stickers members may use here. */
   emojis?: GuildEmoji[];
   stickers?: GuildSticker[];
+  /** Labels members can equip beside their name here. */
+  tags?: GuildTag[];
+}
+
+export interface GuildTag {
+  id: string;
+  name: string;
+  color?: number | null;
+  badge?: string | null;
+  enabled?: boolean;
 }
 
 export interface GuildEmoji {
@@ -405,6 +430,8 @@ export interface GuildEmoji {
   name: string;
   /** `/media/<hash>.webp`, or `.gif` when it's animated. */
   image_url: string;
+  /** Where it is from (only on emoji that come with a message or reaction). */
+  guild?: EmojiGuild;
 }
 
 export interface GuildSticker {
@@ -419,18 +446,42 @@ export interface MessageSticker {
   id: string;
   name: string;
   image_url: string;
+  /** Which community it is from, if it still exists. */
+  guild?: EmojiGuild;
 }
 
 export const EMOJIS_PER_GUILD_MAX = 50;
 export const STICKERS_PER_GUILD_MAX = 15;
 export const EMOJI_UPLOAD_MAX = 512 * 1024;
 export const STICKER_UPLOAD_MAX = 2 * 1024 * 1024;
+export const TAGS_PER_GUILD_MAX = 20;
+export const GUILD_BANNER_UPLOAD_MAX = 2 * 1024 * 1024;
+/** A server tag's name: up to 4 letters or numbers. */
+export const TAG_NAME_MAX = 4;
+/** The badges a server tag can wear (mirrors echo-shared's `TAG_BADGES`). */
+export const TAG_BADGES = [
+  "heart",
+  "sword",
+  "sparkles",
+  "moon",
+  "star",
+  "flame",
+  "leaf",
+  "crown",
+  "shield",
+  "zap",
+  "ghost",
+  "gem",
+] as const;
+export type TagBadgeId = (typeof TAG_BADGES)[number];
 
 export interface GuildMember {
   user: PublicUser;
   nickname: string | null;
   roles: string[];
   joined_at: number;
+  /** The tag they equipped here, if any. */
+  tag_id?: string | null;
 }
 
 export interface GuildBan {

@@ -1,21 +1,21 @@
 import clsx from "clsx";
 import {
+  CheckCheck,
   ChevronDown,
   ChevronRight,
   FolderPlus,
-  Hash,
   LogOut,
   PenLine,
   Plus,
   Settings,
   UserPlus,
-  Volume2,
   Bell,
   BellOff,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { api } from "../../lib/ipc";
+import { api, mediaSrc } from "../../lib/ipc";
+import { bannerGradient } from "../../lib/banner";
 import { usePaneVisible } from "../../lib/media";
 import { canIn, canOpenSettings, has, isOwner } from "../../lib/permissions";
 import type { ChannelKind, Guild, GuildChannel } from "../../lib/types";
@@ -33,6 +33,9 @@ import { ChannelDialog } from "./ChannelDialog";
 import { InviteDialog } from "./InviteDialog";
 import { NicknameDialog } from "./NicknameDialog";
 import { GuildSettings } from "./GuildSettings";
+import { ActionMenu } from "../ui/ActionMenu";
+import { contextMenuAt, useLongPress } from "../../lib/longPress";
+import { channelIcon } from "./ChannelIcon";
 
 type Open =
   | { kind: "invite" }
@@ -99,18 +102,35 @@ export function GuildNav({
   return (
     <>
       <div className="relative">
-        <button
-          type="button"
-          onClick={() => setMenu((m) => !m)}
-          aria-haspopup="menu"
-          aria-expanded={menu}
-          className="flex h-12 w-full items-center gap-2 border-b border-line px-4 text-left hover:bg-hover/50"
-        >
-          <span className="min-w-0 flex-1 truncate font-display text-[0.9375rem] font-semibold tracking-tight">
-            {guild.name}
-          </span>
-          <ChevronDown className={clsx("size-4 shrink-0 text-muted transition-transform", menu && "rotate-180")} />
-        </button>
+        <div className="relative">
+          {(() => {
+            const src = mediaSrc(guild.banner_url);
+            const gradient = bannerGradient(guild.banner_color, guild.banner_color2);
+            if (src) {
+              return (
+                <>
+                  <img src={src} alt="" className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-80" />
+                  <div aria-hidden className="pointer-events-none absolute inset-0 bg-black/25" />
+                </>
+              );
+            }
+            return gradient ? (
+              <div aria-hidden className="pointer-events-none absolute inset-0 opacity-60" style={{ backgroundImage: gradient }} />
+            ) : null;
+          })()}
+          <button
+            type="button"
+            onClick={() => setMenu((m) => !m)}
+            aria-haspopup="menu"
+            aria-expanded={menu}
+            className="relative flex h-12 w-full items-center gap-2 border-b border-line px-4 text-left hover:bg-hover/30"
+          >
+            <span className="min-w-0 flex-1 truncate font-display text-[0.9375rem] font-semibold tracking-tight">
+              {guild.name}
+            </span>
+            <ChevronDown className={clsx("size-4 shrink-0 text-muted transition-transform", menu && "rotate-180")} />
+          </button>
+        </div>
         {menu && (
           <Menu onClose={() => setMenu(false)}>
             {has(guild.permissions, "CREATE_INVITE") && (
@@ -276,10 +296,12 @@ function ChannelRow({
   const ov = findOverride(notif, "channel", c.id);
   const silenced = isMuted(ov) || ov?.level === "nothing";
   const voice = c.kind === "voice";
-  const Icon = voice ? Volume2 : Hash;
+  const Icon = channelIcon(c.kind);
   const joined = useVoice((s) => s.channelId === c.id && s.status !== "idle");
   const busy = useVoice((s) => s.status === "joining");
   const canJoin = canIn(c, "CONNECT");
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const longPress = useLongPress((at) => setMenu(at));
   const button = (
     <button
       type="button"
@@ -314,7 +336,7 @@ function ChannelRow({
     </button>
   );
   return (
-    <li>
+    <li onContextMenu={(e) => setMenu(contextMenuAt(e))} {...longPress}>
       <div className="group relative">
       {unread && <span aria-hidden className="absolute top-1/2 -left-2 h-2 w-1 -translate-y-1/2 rounded-r-full bg-fg" />}
       {voice ? (
@@ -357,6 +379,30 @@ function ChannelRow({
       )}
       </div>
       {voice && <VoiceParticipants guild={guild} channel={c} />}
+      {menu && (
+        <ActionMenu
+          at={menu}
+          title={c.name}
+          onClose={() => setMenu(null)}
+          actions={[
+            {
+              label: "Mark as read",
+              icon: CheckCheck,
+              onSelect: () => useLive.getState().markRead(c.id),
+            },
+            ...(voice
+              ? []
+              : [
+                  {
+                    label: "Notification settings",
+                    icon: Bell,
+                    onSelect: onNotify,
+                  },
+                ]),
+          ]}
+          more={onEdit ? [{ label: c.kind === "category" ? "Edit category" : "Edit channel", icon: Settings, onSelect: onEdit }] : undefined}
+        />
+      )}
     </li>
   );
 }
