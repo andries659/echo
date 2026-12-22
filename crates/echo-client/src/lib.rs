@@ -360,7 +360,13 @@ impl ApiClient {
         if !res.status().is_success() {
             return Err(api_error(res).await);
         }
-        let ct = if key.ends_with(".webp") { "image/webp" } else { "image/jpeg" };
+        let ct = if key.ends_with(".webp") {
+            "image/webp"
+        } else if key.ends_with(".gif") {
+            "image/gif"
+        } else {
+            "image/jpeg"
+        };
         let bytes = res.bytes().await.map_err(ClientError::Network)?;
         Ok((bytes.to_vec(), ct.to_string()))
     }
@@ -381,14 +387,14 @@ impl ApiClient {
     }
 }
 
-/// `<64 lowercase hex>.jpg|webp`, the only names the server's media store uses.
+/// `<64 lowercase hex>.jpg|webp|gif`, the only names the server's media store uses.
 pub fn valid_media_key(key: &str) -> bool {
     let Some((hash, ext)) = key.split_once('.') else {
         return false;
     };
     hash.len() == 64
         && hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        && matches!(ext, "jpg" | "webp")
+        && matches!(ext, "jpg" | "webp" | "gif")
 }
 
 /// Accept `localhost:8787`, `http://host:port`, with or without trailing

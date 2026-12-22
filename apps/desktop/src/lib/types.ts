@@ -403,7 +403,7 @@ export interface Guild {
 export interface GuildEmoji {
   id: string;
   name: string;
-  /** `/media/<hash>.webp` */
+  /** `/media/<hash>.webp`, or `.gif` when it's animated. */
   image_url: string;
 }
 

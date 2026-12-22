@@ -44,7 +44,20 @@ type Open =
   | { kind: "edit"; channel: GuildChannel };
 
 /** A community's channel list: its header menu, categories and channels. */
-export function GuildNav({ guild }: { guild: Guild }) {
+export function GuildNav({
+  guild,
+  query,
+  embedded,
+  onOpenChannel,
+}: {
+  guild: Guild;
+  /** Filter the channel list with this text (categories are shown flat). */
+  query?: string;
+  /** Sit inside someone else's scroll area instead of filling the pane. */
+  embedded?: boolean;
+  /** Called after a channel is opened, e.g. to close a drawer. */
+  onOpenChannel?: () => void;
+}) {
   const me = useMe();
   const view = useLive((s) => s.view);
   const paneVisible = usePaneVisible();
@@ -61,6 +74,10 @@ export function GuildNav({ guild }: { guild: Guild }) {
   const categories = guild.channels.filter((c) => c.kind === "category");
   const childrenOf = (id: string) => guild.channels.filter((c) => c.parent_id === id);
   const activeId = paneVisible && view.kind === "channel" && view.guildId === guild.id ? view.channelId : null;
+  const needle = query?.trim().toLowerCase() ?? "";
+  const matching = needle
+    ? guild.channels.filter((c) => c.kind !== "category" && c.name.toLowerCase().includes(needle))
+    : [];
 
   const row = (c: GuildChannel) => (
     <ChannelRow
@@ -68,7 +85,10 @@ export function GuildNav({ guild }: { guild: Guild }) {
       channel={c}
       guild={guild}
       active={activeId === c.id}
-      onOpen={() => useLive.getState().openGuildChannel(guild.id, c.id)}
+      onOpen={() => {
+        useLive.getState().openGuildChannel(guild.id, c.id);
+        onOpenChannel?.();
+      }}
       onEdit={canIn(c, "MANAGE_CHANNELS") ? () => setOpen({ kind: "edit", channel: c }) : undefined}
       onNotify={() =>
         setOpen({ kind: "notify", scope: "channel", id: c.id, title: `#${c.name} in ${guild.name}`, inherits: `Same as ${guild.name}` })
@@ -130,61 +150,76 @@ export function GuildNav({ guild }: { guild: Guild }) {
         )}
       </div>
 
-      <div className="flex-1 overflow-y-auto px-2 py-3">
-        {guild.channels.length === 0 && (
-          <p className="mx-1 rounded-lg border border-dashed border-line px-3 py-4 text-center text-[0.8125rem] leading-snug text-muted">
-            {manage
-              ? "No channels yet. Create one from the menu above."
-              : "There are no channels you can see here yet."}
-          </p>
+      <div className={embedded ? "px-2 py-3" : "flex-1 overflow-y-auto px-2 py-3"}>
+        {needle ? (
+          <>
+            <h3 className="px-2 pb-1 text-xs font-semibold text-faint">Channels</h3>
+            {matching.length === 0 ? (
+              <p className="mx-1 rounded-lg border border-dashed border-line px-3 py-4 text-center text-[0.8125rem] leading-snug text-muted">
+                No channel matches “{query}”.
+              </p>
+            ) : (
+              <ul className="flex flex-col gap-[var(--row-gap)]">{matching.map(row)}</ul>
+            )}
+          </>
+        ) : (
+          <>
+            {guild.channels.length === 0 && (
+              <p className="mx-1 rounded-lg border border-dashed border-line px-3 py-4 text-center text-[0.8125rem] leading-snug text-muted">
+                {manage
+                  ? "No channels yet. Create one from the menu above."
+                  : "There are no channels you can see here yet."}
+              </p>
+            )}
+            <ul className="flex flex-col gap-[var(--row-gap)]">{loose.map(row)}</ul>
+            {categories.map((cat) => {
+              const shut = collapsed[cat.id];
+              const kids = childrenOf(cat.id);
+              return (
+                <section key={cat.id} className="mt-4">
+                  <div className="group flex items-center pr-1">
+                    <button
+                      type="button"
+                      onClick={() => setCollapsed((c) => ({ ...c, [cat.id]: !shut }))}
+                      aria-expanded={!shut}
+                      className="flex min-w-0 flex-1 items-center gap-0.5 py-1 text-xs font-semibold text-faint hover:text-muted"
+                    >
+                      {shut ? <ChevronRight className="size-3" /> : <ChevronDown className="size-3" />}
+                      <span className="truncate">{cat.name}</span>
+                    </button>
+                    {canIn(cat, "MANAGE_CHANNELS") && (
+                      <>
+                        <Tooltip label="Edit category">
+                          <button
+                            type="button"
+                            aria-label={`Edit category ${cat.name}`}
+                            onClick={() => setOpen({ kind: "edit", channel: cat })}
+                            className="grid size-5 place-items-center rounded text-faint opacity-0 group-hover:opacity-100 hover:text-fg focus-visible:opacity-100"
+                          >
+                            <Settings className="size-3.5" />
+                          </button>
+                        </Tooltip>
+                        <Tooltip label="Create channel">
+                          <button
+                            type="button"
+                            aria-label={`Create channel in ${cat.name}`}
+                            onClick={() => setOpen({ kind: "create", channelKind: "text", parentId: cat.id })}
+                            className="grid size-5 place-items-center rounded text-faint hover:text-fg"
+                          >
+                            <Plus className="size-4" />
+                          </button>
+                        </Tooltip>
+                      </>
+                    )}
+                  </div>
+                  {!shut && <ul className="flex flex-col gap-[var(--row-gap)]">{kids.map(row)}</ul>}
+                  {/* Collapsed categories still show the open channel, like most chat apps. */}
+                  {shut && <ul>{kids.filter((c) => c.id === activeId).map(row)}</ul>}
+                </section>
+              );
+            })}
+          </>
         )}
-        <ul className="flex flex-col gap-[var(--row-gap)]">{loose.map(row)}</ul>
-        {categories.map((cat) => {
-          const shut = collapsed[cat.id];
-          const kids = childrenOf(cat.id);
-          return (
-            <section key={cat.id} className="mt-4">
-              <div className="group flex items-center pr-1">
-                <button
-                  type="button"
-                  onClick={() => setCollapsed((c) => ({ ...c, [cat.id]: !shut }))}
-                  aria-expanded={!shut}
-                  className="flex min-w-0 flex-1 items-center gap-0.5 py-1 text-xs font-semibold text-faint hover:text-muted"
-                >
-                  {shut ? <ChevronRight className="size-3" /> : <ChevronDown className="size-3" />}
-                  <span className="truncate">{cat.name}</span>
-                </button>
-                {canIn(cat, "MANAGE_CHANNELS") && (
-                  <>
-                    <Tooltip label="Edit category">
-                      <button
-                        type="button"
-                        aria-label={`Edit category ${cat.name}`}
-                        onClick={() => setOpen({ kind: "edit", channel: cat })}
-                        className="grid size-5 place-items-center rounded text-faint opacity-0 group-hover:opacity-100 hover:text-fg focus-visible:opacity-100"
-                      >
-                        <Settings className="size-3.5" />
-                      </button>
-                    </Tooltip>
-                    <Tooltip label="Create channel">
-                      <button
-                        type="button"
-                        aria-label={`Create channel in ${cat.name}`}
-                        onClick={() => setOpen({ kind: "create", channelKind: "text", parentId: cat.id })}
-                        className="grid size-5 place-items-center rounded text-faint hover:text-fg"
-                      >
-                        <Plus className="size-4" />
-                      </button>
-                    </Tooltip>
-                  </>
-                )}
-              </div>
-              {!shut && <ul className="flex flex-col gap-[var(--row-gap)]">{kids.map(row)}</ul>}
-              {/* Collapsed categories still show the open channel, like most chat apps. */}
-              {shut && <ul>{kids.filter((c) => c.id === activeId).map(row)}</ul>}
-            </section>
-          );
-        })}
       </div>
 
       {open?.kind === "invite" && <InviteDialog guild={guild} onClose={close} />}

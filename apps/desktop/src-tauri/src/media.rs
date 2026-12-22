@@ -30,7 +30,13 @@ async fn serve(app: &AppHandle, key: &str) -> Response<Vec<u8>> {
     if !valid_media_key(key) {
         return status(StatusCode::NOT_FOUND);
     }
-    let content_type = if key.ends_with(".webp") { "image/webp" } else { "image/jpeg" };
+    let content_type = if key.ends_with(".webp") {
+        "image/webp"
+    } else if key.ends_with(".gif") {
+        "image/gif"
+    } else {
+        "image/jpeg"
+    };
     let cached = cache_dir(app).map(|d| d.join(key));
 
     if let Some(path) = &cached {

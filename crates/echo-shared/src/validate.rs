@@ -131,9 +131,17 @@ pub fn optional_text(
     Ok(Some(t.to_string()))
 }
 
-/// A status emoji is one short grapheme sequence, not arbitrary text.
+/// A status emoji is one short grapheme sequence or one community emoji
+/// (`<:name:id>`), not arbitrary text.
 pub fn status_emoji(input: &str) -> Result<Option<String>, ValidationError> {
-    let v = optional_text(input, "status_emoji", 16)?;
+    let t = input.trim();
+    if t.is_empty() {
+        return Ok(None);
+    }
+    if custom_emoji_ref(t).is_some() {
+        return Ok(Some(t.to_string()));
+    }
+    let v = optional_text(t, "status_emoji", 16)?;
     if let Some(e) = &v {
         if !plain_emoji(e) {
             return Err(err("status_emoji", "Pick an emoji."));
@@ -586,6 +594,8 @@ mod tests {
         assert_eq!(optional_text(" hi ", "x", 10).unwrap(), Some("hi".into()));
         assert!(optional_text("line\nbreak", "x", 20).is_err());
         assert!(status_emoji("🎧").unwrap().is_some());
+        assert_eq!(status_emoji(" <:party_cat:12345> ").unwrap().as_deref(), Some("<:party_cat:12345>"));
+        assert!(status_emoji("<:bad name:1>").is_err());
         assert!(status_emoji("lol").is_err());
         assert_eq!(device_label(Some("  laptop\n ")), Some("laptop".into()));
         assert_eq!(device_label(Some("   ")), None);

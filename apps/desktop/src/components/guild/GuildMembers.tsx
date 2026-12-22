@@ -18,14 +18,27 @@ interface Group {
  * Who's in a community: online members under their highest hoisted role
  * (or "Online"), then everyone offline. Names take their top role's colour.
  */
-export function GuildMembers({ guild }: { guild: Guild }) {
+export function GuildMembers({
+  guild,
+  query,
+  hideSearch,
+  embedded,
+}: {
+  guild: Guild;
+  /** Filter with this text instead of the component's own search box. */
+  query?: string;
+  hideSearch?: boolean;
+  /** Sit inside someone else's scroll area instead of filling the pane. */
+  embedded?: boolean;
+}) {
   const list = useLive((s) => s.members[guild.id]);
   const presences = useLive((s) => s.presences);
   const me = useMe();
   // Nobody sends you your own presence. Group yourself the way others see
   // you: listed online unless you're invisible or not connected.
   const meOnline = useLive((s) => s.status.state === "connected") && !!me && me.presence_pref !== "invisible";
-  const [q, setQ] = useState("");
+  const [ownQ, setOwnQ] = useState("");
+  const q = query ?? ownQ;
 
   const groups = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -56,20 +69,22 @@ export function GuildMembers({ guild }: { guild: Guild }) {
 
   return (
     <>
-      <div className="flex h-12 items-center border-b border-line px-2.5">
-        <label className="flex h-7 w-full items-center gap-2 rounded-md bg-rail px-2 text-faint focus-within:ring-2 focus-within:ring-accent">
-          <Search className="size-3.5 shrink-0" />
-          <input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => e.key === "Escape" && setQ("")}
-            placeholder="Search members"
-            aria-label="Search members"
-            className="w-full bg-transparent text-[0.8125rem] text-fg outline-none focus-visible:outline-none placeholder:text-faint"
-          />
-        </label>
-      </div>
-      <div className="flex-1 overflow-y-auto px-2 pb-4">
+      {!hideSearch && (
+        <div className="flex h-12 items-center border-b border-line px-2.5">
+          <label className="flex h-7 w-full items-center gap-2 rounded-md bg-rail px-2 text-faint focus-within:ring-2 focus-within:ring-accent">
+            <Search className="size-3.5 shrink-0" />
+            <input
+              value={ownQ}
+              onChange={(e) => setOwnQ(e.target.value)}
+              onKeyDown={(e) => e.key === "Escape" && setOwnQ("")}
+              placeholder="Search members"
+              aria-label="Search members"
+              className="w-full bg-transparent text-[0.8125rem] text-fg outline-none focus-visible:outline-none placeholder:text-faint"
+            />
+          </label>
+        </div>
+      )}
+      <div className={embedded ? "px-2 pb-4" : "flex-1 overflow-y-auto px-2 pb-4"}>
         {list?.error && (
           <p role="alert" className="selectable m-2 rounded-lg bg-dnd/10 px-3 py-2 text-sm text-dnd">
             Couldn't load members: {list.error}{" "}

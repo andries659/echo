@@ -6,6 +6,10 @@
 //! (including GPS location), comments and anything else hidden in the file,
 //! and a file that only pretends to be an image fails to decode.
 //!
+//! The one exception is an animated GIF used as a community emoji or
+//! sticker: re-encoding would flatten it, so it is kept as a GIF after the
+//! same decode checks, with its metadata blocks stripped (see `keep_gif`).
+//!
 //! Stored files are named by the SHA-256 of their bytes, so names can't be
 //! guessed, identical images are stored once, and a name always means the
 //! same bytes (safe to cache forever).
@@ -62,6 +66,90 @@ pub struct Processed {
     pub ext: &'static str,
 }
 
+/// Most frames a GIF may have. More would only make it slow to draw.
+const MAX_GIF_FRAMES: usize = 300;
+
+/// GIF block markers.
+const GIF_EXT: u8 = 0x21;
+const GIF_IMAGE: u8 = 0x2C;
+const GIF_END: u8 = 0x3B;
+
+/// A GIF kept as sent, because browsers animate it and re-encoding would
+/// flatten it. Metadata is dropped: comments, XMP/ICC and other extension
+/// blocks that aren't frame timing or the loop count. Returns the cleaned
+/// bytes and how many frames there are.
+fn keep_gif(input: &[u8]) -> Result<(Vec<u8>, usize), String> {
+    let bad = || "That GIF is damaged.".to_string();
+    if input.len() < 13 || !(input.starts_with(b"GIF87a") || input.starts_with(b"GIF89a")) {
+        return Err("That file isn't a real GIF.".into());
+    }
+    let packed = input[10];
+    let table = if packed & 0x80 != 0 { 3 * (1usize << ((packed & 7) + 1)) } else { 0 };
+    let mut pos = 13 + table;
+    if input.len() < pos {
+        return Err(bad());
+    }
+    let mut out = input[..pos].to_vec();
+    let mut frames = 0;
+    loop {
+        match *input.get(pos).ok_or_else(bad)? {
+            GIF_EXT => {
+                let start = pos;
+                let label = *input.get(pos + 1).ok_or_else(bad)?;
+                pos += 2;
+                let mut data: Vec<u8> = Vec::new();
+                loop {
+                    let len = *input.get(pos).ok_or_else(bad)? as usize;
+                    pos += 1;
+                    if len == 0 {
+                        break;
+                    }
+                    let chunk = input.get(pos..pos + len).ok_or_else(bad)?;
+                    data.extend_from_slice(chunk);
+                    pos += len;
+                }
+                // Frame timing, and how often to loop; the rest is metadata.
+                if label == 0xF9 || (label == 0xFF && data.starts_with(b"NETSCAPE2.0")) {
+                    out.extend_from_slice(&input[start..pos]);
+                }
+            }
+            GIF_IMAGE => {
+                let start = pos;
+                let desc = input.get(pos + 1..pos + 10).ok_or_else(bad)?;
+                let local = if desc[8] & 0x80 != 0 { 3 * (1usize << ((desc[8] & 7) + 1)) } else { 0 };
+                pos += 10; // the marker and the image descriptor
+                pos += local;
+                input.get(pos).ok_or_else(bad)?; // LZW minimum code size
+                pos += 1;
+                loop {
+                    let len = *input.get(pos).ok_or_else(bad)? as usize;
+                    pos += 1;
+                    if len == 0 {
+                        break;
+                    }
+                    if pos + len > input.len() {
+                        return Err(bad());
+                    }
+                    pos += len;
+                }
+                frames += 1;
+                if frames > MAX_GIF_FRAMES {
+                    return Err(format!("A GIF can have up to {MAX_GIF_FRAMES} frames."));
+                }
+                out.extend_from_slice(&input[start..pos]);
+            }
+            GIF_END => {
+                if frames == 0 {
+                    return Err("That GIF has no picture.".into());
+                }
+                out.push(GIF_END);
+                return Ok((out, frames));
+            }
+            _ => return Err(bad()),
+        }
+    }
+}
+
 fn invalid(kind: Kind, message: &str) -> AppError {
     AppError::Validation {
         field: kind.field(),
@@ -80,7 +168,8 @@ pub fn process(kind: Kind, input: &[u8]) -> Result<Processed, AppError> {
     let reader = ImageReader::new(Cursor::new(input))
         .with_guessed_format()
         .map_err(|_| invalid(kind, "That file couldn't be read."))?;
-    match reader.format() {
+    let format = reader.format();
+    match format {
         Some(ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP | ImageFormat::Gif) => {}
         _ => return Err(invalid(kind, "Use a PNG, JPEG, WebP or GIF image.")),
     }
@@ -100,6 +189,24 @@ pub fn process(kind: Kind, input: &[u8]) -> Result<Processed, AppError> {
     }
     if img.width() < 16 || img.height() < 16 {
         return Err(invalid(kind, "That image is too small. Use one at least 16×16 pixels."));
+    }
+
+    // An animated emoji or sticker stays animated: its frames are kept as
+    // they are (only metadata is dropped), because re-encoding would flatten
+    // it. A still GIF takes the normal path below and is shrunk like any
+    // picture.
+    if format == Some(ImageFormat::Gif) && matches!(kind, Kind::Emoji | Kind::Sticker) {
+        let (gif, frames) = keep_gif(input).map_err(|m| invalid(kind, &m))?;
+        if frames > 1 {
+            let max = if kind == Kind::Emoji { 256 } else { 512 };
+            if img.width() > max || img.height() > max {
+                return Err(invalid(
+                    kind,
+                    &format!("Animated pictures can be at most {max}×{max} pixels."),
+                ));
+            }
+            return Ok(Processed { bytes: gif, ext: "gif" });
+        }
     }
 
     let (w, h) = kind.size();
@@ -144,12 +251,14 @@ pub fn valid_key(name: &str) -> bool {
     };
     hash.len() == 64
         && hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        && matches!(ext, "jpg" | "webp" | "bin")
+        && matches!(ext, "jpg" | "webp" | "gif" | "bin")
 }
 
 pub fn content_type(key: &str) -> &'static str {
     if key.ends_with(".webp") {
         "image/webp"
+    } else if key.ends_with(".gif") {
+        "image/gif"
     } else {
         "image/jpeg"
     }
@@ -294,10 +403,75 @@ mod tests {
         assert!(process(Kind::Avatar, &tiny).is_err());
     }
 
+    /// A minimal structurally valid GIF: `frames` pictures, a comment and a
+    /// NETSCAPE loop block. Its pixel data isn't meant to decode.
+    fn toy_gif(frames: usize) -> Vec<u8> {
+        let mut g = Vec::new();
+        g.extend_from_slice(b"GIF89a");
+        g.extend_from_slice(&[16, 0, 16, 0, 0, 0, 0]);
+        g.extend_from_slice(&[0x21, 0xFF, 0x0B]);
+        g.extend_from_slice(b"NETSCAPE2.0");
+        g.extend_from_slice(&[0x03, 0x01, 0x00, 0x00, 0x00]);
+        g.extend_from_slice(&[0x21, 0xFE, 0x05]);
+        g.extend_from_slice(b"hello");
+        g.push(0);
+        for _ in 0..frames {
+            g.extend_from_slice(&[0x21, 0xF9, 0x04, 0x00, 0x0A, 0x00, 0x00, 0x00]);
+            g.extend_from_slice(&[0x2C, 0, 0, 0, 0, 16, 0, 16, 0, 0]);
+            g.extend_from_slice(&[0x02, 0x02, 0x44, 0x01, 0x00]);
+        }
+        g.push(0x3B);
+        g
+    }
+
+    #[test]
+    fn gif_metadata_is_dropped_but_animation_kept() {
+        let (out, frames) = keep_gif(&toy_gif(2)).unwrap();
+        assert_eq!(frames, 2);
+        assert!(!out.windows(5).any(|w| w == b"hello"), "comments are dropped");
+        assert!(out.windows(11).any(|w| w == b"NETSCAPE2.0"), "looping is kept");
+        assert_eq!(out.iter().filter(|b| **b == 0xF9).count(), 2, "frame timing is kept");
+        assert!(out.ends_with(&[0x3B]));
+    }
+
+    #[test]
+    fn animated_gifs_survive_for_emoji_and_stickers() {
+        use image::codecs::gif::GifEncoder;
+        use image::{Delay, Frame};
+        let encode = |side: u32, frames: usize| {
+            let mut gif = Vec::new();
+            {
+                let mut enc = GifEncoder::new(&mut gif);
+                for i in 0..frames {
+                    let c = if i % 2 == 0 { [255, 0, 0, 255] } else { [0, 0, 255, 255] };
+                    let frame = Frame::from_parts(
+                        RgbaImage::from_pixel(side, side, Rgba(c)),
+                        0,
+                        0,
+                        Delay::from_numer_denom_ms(100, 1),
+                    );
+                    enc.encode_frame(frame).unwrap();
+                }
+            }
+            gif
+        };
+
+        let animated = encode(32, 2);
+        assert_eq!(process(Kind::Emoji, &animated).unwrap().ext, "gif");
+        assert_eq!(process(Kind::Sticker, &animated).unwrap().ext, "gif");
+        // A GIF that isn't an emoji or sticker is still shrunk to a still picture.
+        assert_ne!(process(Kind::Avatar, &animated).unwrap().ext, "gif");
+        // So is a GIF with a single frame.
+        assert_ne!(process(Kind::Emoji, &encode(32, 1)).unwrap().ext, "gif");
+        // Animated emoji are small; a big one is refused rather than stored huge.
+        assert!(process(Kind::Emoji, &encode(300, 2)).is_err());
+    }
+
     #[test]
     fn keys_are_strict() {
         let k = format!("{}.jpg", "a".repeat(64));
         assert!(valid_key(&k));
+        assert!(valid_key(&format!("{}.gif", "a".repeat(64))));
         assert!(!valid_key("../../etc/passwd"));
         assert!(!valid_key(&format!("{}.png", "a".repeat(64))));
         assert!(!valid_key(&format!("{}.jpg", "A".repeat(64))));

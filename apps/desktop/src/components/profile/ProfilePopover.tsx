@@ -12,7 +12,7 @@ import { PRESENCE_LABEL, useActivity, usePresence } from "../../stores/presence"
 import { toast } from "../../stores/toast";
 import { Banner } from "../ui/Avatar";
 import { ActivityCard } from "../presence/ActivityCard";
-import { PresenceAvatar, StatusIcon } from "../presence/StatusIcon";
+import { PresenceAvatar, StatusEmoji, StatusIcon } from "../presence/StatusIcon";
 import { Button } from "../ui/Field";
 import { Sheet } from "../ui/Sheet";
 import { useNarrow } from "../../lib/media";
@@ -181,8 +181,8 @@ export function ProfileCard({
   const presence = isMe || synced ? livePresence : profile.presence;
   // Offline and invisible hide the custom status, like the icon (yours always shows to you).
   const customStatus =
-    user.status_text && !user.deleted && (isMe || presence !== "offline")
-      ? [user.status_emoji, user.status_text].filter(Boolean).join(" ")
+    (user.status_text || user.status_emoji) && !user.deleted && (isMe || presence !== "offline")
+      ? { emoji: user.status_emoji, text: user.status_text ?? "" }
       : null;
   // Your own card follows your edits live; others' come from the fetch.
   const bio = isMe ? (me?.bio ?? null) : profile.bio;
@@ -218,7 +218,12 @@ export function ProfileCard({
           </p>
         )}
         {user.deleted && <p className="mt-2 text-sm text-faint">This account was deleted.</p>}
-        {customStatus && <p className="selectable mt-3 text-sm">{customStatus}</p>}
+        {customStatus && (
+          <p className="mt-3 flex items-center gap-1.5 text-sm">
+            <StatusEmoji emoji={customStatus.emoji} />
+            <span className="selectable">{customStatus.text}</span>
+          </p>
+        )}
         {activity && !user.deleted && <ActivityCard activity={activity} />}
         {bio && !user.deleted && (
           <div className="mt-3 border-t border-line pt-3">

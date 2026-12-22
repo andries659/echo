@@ -31,7 +31,7 @@ function nameFromFile(filename: string): string {
 }
 
 function checkFile(f: File, max: number): string | null {
-  if (f.type && !TYPES.includes(f.type)) return "Use a PNG, JPEG, WebP or GIF picture. A GIF shows only its first frame.";
+  if (f.type && !TYPES.includes(f.type)) return "Use a PNG, JPEG, WebP or GIF picture.";
   if (f.size > max) return `That picture is too big. The limit is ${Math.round(max / 1024)} KB.`;
   return null;
 }
@@ -46,8 +46,8 @@ export function ExpressionsSection({ guild }: { guild: Guild }) {
       <div className="mb-6 pr-10">
         <h2 className="font-display text-2xl font-semibold tracking-tight">Emoji and stickers</h2>
         <p className="mt-1 text-sm leading-relaxed text-muted">
-          Members of this community can use these in its channels. Emoji are typed as <code>:name:</code>. Pictures are shown
-          as still images.
+          Members of this community can use these in its channels. Emoji are typed as <code>:name:</code>. Animated GIFs
+          stay animated.
         </p>
       </div>
       <EmojiBlock guild={guild} emojis={emojis} putGuild={putGuild} />
@@ -115,7 +115,10 @@ function EmojiBlock({ guild, emojis, putGuild }: { guild: Guild; emojis: GuildEm
       {full && <p className="mb-3 text-sm text-muted">This community has the most emoji it can hold. Remove one to add another.</p>}
       <FormError message={error} />
       {emojis.length === 0 ? (
-        <p className="text-sm text-muted">No emoji yet. Pictures up to {EMOJI_UPLOAD_MAX / 1024} KB; they are shrunk to fit 128 pixels.</p>
+        <p className="text-sm text-muted">
+          No emoji yet. Pictures up to {EMOJI_UPLOAD_MAX / 1024} KB; still pictures are shrunk to fit 128 pixels, animated
+          GIFs stay animated up to 256×256.
+        </p>
       ) : (
         <ul className="mt-2 flex flex-col gap-1">
           {emojis.map((e) => (
@@ -265,7 +268,10 @@ function StickerBlock({ guild, stickers, putGuild }: { guild: Guild; stickers: G
       {full && <p className="mb-3 text-sm text-muted">This community has the most stickers it can hold. Remove one to add another.</p>}
       <FormError message={error} />
       {stickers.length === 0 ? (
-        <p className="text-sm text-muted">No stickers yet. Pictures up to {STICKER_UPLOAD_MAX / 1024 / 1024} MB; they are shrunk to fit 320 pixels.</p>
+        <p className="text-sm text-muted">
+          No stickers yet. Pictures up to {STICKER_UPLOAD_MAX / 1024 / 1024} MB; still pictures are shrunk to fit 320 pixels,
+          animated GIFs stay animated up to 512×512.
+        </p>
       ) : (
         <ul className="mt-2 grid gap-3 sm:grid-cols-2">
           {stickers.map((s) => (

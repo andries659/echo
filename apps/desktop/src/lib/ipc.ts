@@ -284,7 +284,7 @@ export type ProfileImageKind = "avatar" | "banner";
  */
 export function mediaSrc(path: string | null | undefined): string | null {
   const key = path?.startsWith("/media/") ? path.slice(7) : null;
-  if (!key || !/^[0-9a-f]{64}\.(jpg|webp)$/.test(key) || !hasCore()) return null;
+  if (!key || !/^[0-9a-f]{64}\.(jpg|webp|gif)$/.test(key) || !hasCore()) return null;
   return convertFileSrc(key, "echo-media");
 }
 

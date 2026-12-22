@@ -8,7 +8,7 @@ import { useUi } from "../../stores/ui";
 import { useVoice } from "../../stores/voice";
 import { useVoiceStates } from "../../stores/voiceStates";
 import { IconButton } from "../ui/IconButton";
-import { PresenceAvatar } from "../presence/StatusIcon";
+import { PresenceAvatar, StatusEmoji } from "../presence/StatusIcon";
 import { StatusMenu } from "../presence/StatusMenu";
 
 /**
@@ -32,10 +32,7 @@ export function UserPanel() {
   if (!me) return null;
   const song = activity ? [activity.title, activity.subtitle].filter(Boolean).join(" · ") : null;
   const linked = live === "connected";
-  const status =
-    me.status_emoji || me.status_text
-      ? [me.status_emoji, me.status_text].filter(Boolean).join(" ")
-      : null;
+  const hasStatus = Boolean(me.status_emoji || me.status_text);
   const badgeLabel = linked ? PRESENCE_LABEL[shown] : "Not connected, messages won't arrive live";
 
   return (
@@ -61,7 +58,15 @@ export function UserPanel() {
             {activity && (
               <Music aria-label={`Listening to ${activity.name}: `} className="mr-1 -mt-0.5 inline size-3" />
             )}
-            {activity ? (status ? `| ${status}` : song) : (status ?? `@${me.username}`)}
+            {song}
+            {song && hasStatus && " · "}
+            {hasStatus && (
+              <>
+                <StatusEmoji emoji={me.status_emoji} className="mr-1" />
+                {me.status_text}
+              </>
+            )}
+            {!song && !hasStatus && `@${me.username}`}
           </span>
         </span>
       </button>

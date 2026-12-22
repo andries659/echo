@@ -1,4 +1,4 @@
-import { ArrowLeft, AtSign, Hash, PanelRightClose, PanelRightOpen, Search, Users, WifiOff } from "lucide-react";
+import { ArrowLeft, AtSign, ChevronDown, Hash, PanelRightClose, PanelRightOpen, Search, Users, WifiOff } from "lucide-react";
 import clsx from "clsx";
 import { useState } from "react";
 import { useNarrow } from "../../lib/media";
@@ -14,6 +14,7 @@ import type { Guild, GuildChannel } from "../../lib/types";
 import { FriendsTabs, FriendsView, type FriendsTab } from "../home/FriendsView";
 import { ConnectionPill } from "../ui/ConnectionPill";
 import { IconButton } from "../ui/IconButton";
+import { MobileGuildDrawer } from "./MobileGuildDrawer";
 
 export function MainPane() {
   const show = usePrefs((s) => s.prefs!.show_member_sidebar);
@@ -27,6 +28,7 @@ export function MainPane() {
   const [tab, setTab] = useState<FriendsTab>("all");
   const narrow = useNarrow();
   const [searching, setSearching] = useState(false);
+  const [drawer, setDrawer] = useState(false);
 
   return (
     <main className="flex min-w-0 flex-1 flex-col bg-main" style={{ background: "var(--chat-bg, var(--bg-main))" }}>
@@ -41,20 +43,37 @@ export function MainPane() {
           />
         )}
         {guild ? (
-          <>
-            <Hash className="size-5 shrink-0 text-faint" />
-            <h1 className="truncate font-display text-[1.0625rem] font-semibold tracking-tight">
-              {channel ? channel.name : guild.name}
-            </h1>
-            {channel?.topic && !narrow && (
-              <>
-                <span aria-hidden className="h-5 w-px shrink-0 bg-line" />
-                <p className="selectable min-w-0 truncate text-sm text-muted" title={channel.topic}>
-                  {channel.topic}
-                </p>
-              </>
-            )}
-          </>
+          narrow ? (
+            // On a phone this opens the channel and member drawer.
+            <button
+              type="button"
+              onClick={() => setDrawer(true)}
+              aria-haspopup="dialog"
+              aria-expanded={drawer}
+              className="-ml-1 flex min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-left hover:bg-hover/60"
+            >
+              <Hash className="size-5 shrink-0 text-faint" />
+              <span className="truncate font-display text-[1.0625rem] font-semibold tracking-tight">
+                {channel ? channel.name : guild.name}
+              </span>
+              <ChevronDown className="size-4 shrink-0 text-muted" />
+            </button>
+          ) : (
+            <>
+              <Hash className="size-5 shrink-0 text-faint" />
+              <h1 className="truncate font-display text-[1.0625rem] font-semibold tracking-tight">
+                {channel ? channel.name : guild.name}
+              </h1>
+              {channel?.topic && (
+                <>
+                  <span aria-hidden className="h-5 w-px shrink-0 bg-line" />
+                  <p className="selectable min-w-0 truncate text-sm text-muted" title={channel.topic}>
+                    {channel.topic}
+                  </p>
+                </>
+              )}
+            </>
+          )
         ) : view.kind === "dm" && dm ? (
           narrow ? (
             // No side panel on a phone: the name opens their profile.
@@ -108,6 +127,7 @@ export function MainPane() {
         </div>
       )}
       {searching && <SearchDialog onClose={() => setSearching(false)} />}
+      {drawer && narrow && guild && <MobileGuildDrawer guildId={guild.id} onClose={() => setDrawer(false)} />}
       <LiveBanner />
       {guild && channel ? (
         <ChatView key={channel.id} target={channelTarget(guild, channel)} />

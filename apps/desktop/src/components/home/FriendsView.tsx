@@ -5,7 +5,7 @@ import { splitError } from "../../lib/formErrors";
 import { api, IpcError } from "../../lib/ipc";
 import type { Relationship } from "../../lib/types";
 import { nameOf, relationshipsOf, useLive } from "../../stores/live";
-import { useStatusLine } from "../../stores/presence";
+import { statusLineText, useStatusLine } from "../../stores/presence";
 import { toast } from "../../stores/toast";
 import { PresenceAvatar } from "../presence/StatusIcon";
 import { Button } from "../ui/Field";
@@ -119,7 +119,7 @@ function FriendRow({ rel }: { rel: Relationship }) {
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<"remove" | "block" | null>(null);
   const u = rel.user;
-  const custom = useStatusLine(u)?.text ?? null;
+  const custom = statusLineText(useStatusLine(u));
 
   const run = async (f: () => Promise<unknown>, done?: string) => {
     setBusy(true);

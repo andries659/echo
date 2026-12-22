@@ -1,11 +1,13 @@
 import clsx from "clsx";
-import { Camera, Loader2, Smile, Trash2 } from "lucide-react";
+import { Camera, Loader2, Smile, Trash2, X } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { api, IpcError, type ProfileImageKind } from "../../lib/ipc";
+import { parseCustom } from "../../lib/emoji";
 import { type FieldErrors, splitError } from "../../lib/formErrors";
 import type { SelfUser, UpdateProfileRequest } from "../../lib/types";
 import { displayName, useMe } from "../../stores/auth";
 import { toast } from "../../stores/toast";
+import { StatusEmoji } from "../presence/StatusIcon";
 import { Avatar, Banner } from "../ui/Avatar";
 import { EmojiPicker } from "../chat/EmojiPicker";
 import { Button, Field, FormError } from "../ui/Field";
@@ -126,28 +128,55 @@ function Profile({ me }: { me: SelfUser }) {
           />
         </div>
         <div className="grid grid-cols-[9rem_1fr] gap-4">
-          <div className="flex items-start gap-1">
-            <Field
-              label="Status emoji"
-              value={draft.status_emoji}
-              onChange={set("status_emoji")}
-              error={errs.status_emoji}
-              placeholder="🎧"
-              className="min-w-0 flex-1"
-            />
-            <button
-              ref={emojiBtn}
-              type="button"
-              aria-label="Pick a status emoji"
-              title="Pick an emoji"
-              onClick={() => setEmojiOpen((v) => !v)}
-              className="mt-[1.625rem] grid size-10 shrink-0 place-items-center rounded-lg text-muted ring-1 ring-line hover:text-fg"
-            >
-              <Smile className="size-5" />
-            </button>
+          <div className="min-w-0">
+            <span className="text-[0.8125rem] font-semibold text-muted">Status emoji</span>
+            <div className="relative mt-1.5">
+              <button
+                ref={emojiBtn}
+                type="button"
+                aria-haspopup="dialog"
+                aria-expanded={emojiOpen}
+                aria-label={
+                  draft.status_emoji
+                    ? `Status emoji: ${emojiLabel(draft.status_emoji)}. Change it`
+                    : "Pick a status emoji"
+                }
+                title="Pick a status emoji"
+                onClick={() => setEmojiOpen((v) => !v)}
+                className={clsx(
+                  "flex h-10 w-full items-center gap-2 rounded-lg bg-rail px-3 text-left ring-1 outline-none focus-visible:ring-2",
+                  errs.status_emoji ? "ring-dnd focus-visible:ring-dnd" : "ring-line focus-visible:ring-accent",
+                  draft.status_emoji && "pr-9",
+                )}
+              >
+                <span className="grid size-6 shrink-0 place-items-center text-lg">
+                  {draft.status_emoji ? (
+                    <StatusEmoji emoji={draft.status_emoji} />
+                  ) : (
+                    <Smile className="size-4 text-faint" />
+                  )}
+                </span>
+              </button>
+              {draft.status_emoji && (
+                <button
+                  type="button"
+                  aria-label="Clear status emoji"
+                  onClick={() => setDraft((d) => ({ ...d, status_emoji: "" }))}
+                  className="absolute inset-y-0 right-0 grid w-9 place-items-center text-faint hover:text-fg"
+                >
+                  <X className="size-4" />
+                </button>
+              )}
+            </div>
+            {errs.status_emoji && (
+              <p role="alert" className="mt-1.5 text-[0.8125rem] text-dnd">
+                {errs.status_emoji}
+              </p>
+            )}
             {emojiOpen && (
               <EmojiPicker
                 anchor={emojiBtn.current}
+                custom
                 onPick={(emoji) => {
                   setDraft((d) => ({ ...d, status_emoji: emoji }));
                   setEmojiOpen(false);
@@ -209,6 +238,12 @@ function Profile({ me }: { me: SelfUser }) {
       </form>
     </Block>
   );
+}
+
+/** How a status emoji reads out: the community emoji's name, or the character itself. */
+function emojiLabel(value: string): string {
+  const custom = parseCustom(value);
+  return custom ? `:${custom.name}:` : value;
 }
 
 // ─────────────────────────── picture and banner ───────────────────────────

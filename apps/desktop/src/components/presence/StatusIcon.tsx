@@ -2,7 +2,9 @@ import clsx from "clsx";
 import { useId } from "react";
 import { Music } from "lucide-react";
 import { PRESENCE_LABEL, useCustomStatus, usePresence, useStatusLine, type Shown } from "../../stores/presence";
+import { parseCustom } from "../../lib/emoji";
 import { Avatar } from "../ui/Avatar";
+import { CustomEmoji } from "../chat/CustomEmoji";
 
 /**
  * The four status icons. They differ by shape as well as colour, so they
@@ -132,8 +134,15 @@ export function PresenceAvatar({
   );
 }
 
+/** A status's emoji: a Unicode character, or a community emoji drawn from its id. */
+export function StatusEmoji({ emoji, className }: { emoji?: string | null; className?: string }) {
+  if (!emoji) return null;
+  const custom = parseCustom(emoji);
+  return custom ? <CustomEmoji name={custom.name} id={custom.id} className={className} /> : <>{emoji}</>;
+}
+
 /**
- * The line under a name: what they're listening to (with a note icon), else
+ * The line under a name: what they're listening to (with a note icon) and
  * their custom status. Rendered only while [`useStatusLine`] allows it.
  */
 export function CustomStatus({
@@ -148,7 +157,10 @@ export function CustomStatus({
   return (
     <span className={className} title={line.activity ? `Listening to ${line.activity.name}` : undefined}>
       {line.activity && <Music aria-label={`Listening to ${line.activity.name}: `} className="mr-1 -mt-0.5 inline size-3" />}
-      {line.text}
+      {line.song}
+      {line.song && line.status && " · "}
+      {line.emoji && <StatusEmoji emoji={line.emoji} className="mr-1" />}
+      {line.status}
     </span>
   );
 }
