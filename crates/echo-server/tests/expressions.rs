@@ -580,6 +580,8 @@ async fn stickers_are_sent_as_messages_and_survive_their_own_removal() {
     assert_eq!(m.content, "");
     assert_eq!(m.sticker.as_ref().map(|x| x.name.as_str()), Some("wave"));
     assert_eq!(s.messages(&owner, ch, "").await[0].sticker.as_ref().map(|x| x.id), Some(st.id));
+    let from = s.messages(&owner, ch, "").await[0].sticker.clone().unwrap().guild;
+    assert_eq!(from.map(|g| g.name), Some("Club".to_string()), "readers see which community a sticker is from");
 
     // An empty message with neither is still refused.
     let r = s.call(Method::POST, &format!("/channels/{ch}/messages"), Some(&member.token), Some(json!({"content": ""}))).await;
@@ -687,6 +689,7 @@ async fn emoji_in_text_work_anywhere_you_are_a_member_of_their_community() {
     assert_eq!(m.content, format!("yay {token}"));
     assert_eq!(m.emojis.len(), 1);
     assert_eq!(m.emojis[0].name, "party");
+    assert_eq!(m.emojis[0].guild.as_ref().map(|g| g.name.as_str()), Some("Home"), "readers see where it is from");
     // Someone not in "Home" can read it and still has the picture.
     let reader = s.user("reader").await;
     s.join(&member, away.id, &reader).await;

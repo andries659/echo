@@ -190,6 +190,7 @@ pub struct GuildData {
     pub member_count: u32,
     pub emojis: Vec<echo_shared::api::GuildEmoji>,
     pub stickers: Vec<echo_shared::api::GuildSticker>,
+    pub tags: Vec<echo_shared::api::GuildTag>,
 }
 
 impl GuildData {
@@ -203,6 +204,7 @@ impl GuildData {
             member_count: store::guilds::member_count(db, guild_id).await?,
             emojis: store::expressions::emojis(db, guild_id).await?.into_iter().map(|e| e.into_api()).collect(),
             stickers: store::expressions::stickers(db, guild_id).await?.into_iter().map(|s| s.into_api()).collect(),
+            tags: store::guilds::tags(db, guild_id).await?,
             guild,
         })
     }
@@ -273,6 +275,9 @@ impl GuildData {
             id: Snowflake(self.guild.id),
             name: self.guild.name.clone(),
             icon_url: self.guild.icon_key.as_deref().map(crate::media::url),
+            banner_url: self.guild.banner_key.as_deref().map(crate::media::url),
+            banner_color: self.guild.banner_color,
+            banner_color2: self.guild.banner_color2,
             owner_id: Snowflake(self.guild.owner_id),
             roles: self.roles.clone(),
             channels,
@@ -283,6 +288,7 @@ impl GuildData {
             joined_at,
             emojis: self.emojis.clone(),
             stickers: self.stickers.clone(),
+            tags: self.tags.clone(),
         }
     }
 

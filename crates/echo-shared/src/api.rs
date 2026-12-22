@@ -615,6 +615,12 @@ pub enum ChannelKind {
     Text,
     Voice,
     Category,
+    /// A text channel people mostly read; useful for news.
+    Announcement,
+    /// A text channel for a community's rules.
+    Rules,
+    /// A text channel whose messages read like posts.
+    Forum,
 }
 
 impl ChannelKind {
@@ -624,6 +630,9 @@ impl ChannelKind {
             ChannelKind::Text => 0,
             ChannelKind::Voice => 1,
             ChannelKind::Category => 2,
+            ChannelKind::Announcement => 5,
+            ChannelKind::Rules => 6,
+            ChannelKind::Forum => 7,
         }
     }
 
@@ -632,8 +641,19 @@ impl ChannelKind {
             0 => ChannelKind::Text,
             1 => ChannelKind::Voice,
             2 => ChannelKind::Category,
+            5 => ChannelKind::Announcement,
+            6 => ChannelKind::Rules,
+            7 => ChannelKind::Forum,
             _ => return None,
         })
+    }
+
+    /// Channels that hold messages. Voice channels and categories don't.
+    pub fn is_text(self) -> bool {
+        matches!(
+            self,
+            ChannelKind::Text | ChannelKind::Announcement | ChannelKind::Rules | ChannelKind::Forum
+        )
     }
 }
 
@@ -723,6 +743,14 @@ pub struct Guild {
     pub id: Snowflake,
     pub name: String,
     pub icon_url: Option<String>,
+    /// An uploaded banner picture (`/media/<key>`, possibly an animated GIF).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub banner_url: Option<String>,
+    /// A gradient banner instead of a picture: from this colour to `banner_color2`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub banner_color: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub banner_color2: Option<u32>,
     pub owner_id: Snowflake,
     /// Every role, most senior first, `@everyone` last.
     pub roles: Vec<Role>,
@@ -741,7 +769,32 @@ pub struct Guild {
     /// The community's stickers, oldest first.
     #[serde(default)]
     pub stickers: Vec<GuildSticker>,
+    /// The community's tags, which members can equip beside their name.
+    #[serde(default)]
+    pub tags: Vec<GuildTag>,
 }
+
+/// A community's server tag ("CREW"): a short name, a badge and a colour.
+/// Members adopt it and it is drawn beside their name.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GuildTag {
+    pub id: Snowflake,
+    pub name: String,
+    /// `0xRRGGBB`, or none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<u32>,
+    /// One of [`TAG_BADGES`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<String>,
+    /// A switched-off tag stays on members but isn't drawn.
+    #[serde(default)]
+    pub enabled: bool,
+}
+
+/// The badges a server tag can wear. Kept in sync with the desktop's list.
+pub const TAG_BADGES: &[&str] = &[
+    "heart", "sword", "sparkles", "moon", "star", "flame", "leaf", "crown", "shield", "zap", "ghost", "gem",
+];
 
 /// A picture members of a community can put in messages and reactions as `<:name:id>`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -750,6 +803,18 @@ pub struct GuildEmoji {
     pub name: String,
     /// `/media/<key>`: public, like profile pictures (the key is a hash).
     pub image_url: String,
+    /// The community it belongs to. Only filled in on emoji that come with a
+    /// message or reaction (so readers can see where an emoji is from).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guild: Option<EmojiGuild>,
+}
+
+/// Which community an emoji is from.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EmojiGuild {
+    pub id: Snowflake,
+    pub name: String,
+    pub icon_url: Option<String>,
 }
 
 /// A larger picture sent as a message of its own.
@@ -768,6 +833,9 @@ pub struct MessageSticker {
     pub id: Snowflake,
     pub name: String,
     pub image_url: String,
+    /// The community it is from, if it still exists (so readers can see where a sticker is from).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guild: Option<EmojiGuild>,
 }
 
 /// How many of each a community can have.
@@ -776,6 +844,10 @@ pub const STICKERS_PER_GUILD_MAX: usize = 15;
 /// Largest file accepted for each, in bytes (they're re-encoded smaller).
 pub const EMOJI_UPLOAD_MAX: usize = 512 * 1024;
 pub const STICKER_UPLOAD_MAX: usize = 2 * 1024 * 1024;
+/// Most tags a community can define.
+pub const TAGS_PER_GUILD_MAX: usize = 20;
+/// Largest community banner accepted, in bytes.
+pub const GUILD_BANNER_UPLOAD_MAX: usize = 2 * 1024 * 1024;
 
 /// `PATCH /guilds/{id}/emojis/{id}`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -799,6 +871,9 @@ pub struct GuildMember {
     /// Not including `@everyone`.
     pub roles: Vec<Snowflake>,
     pub joined_at: i64,
+    /// The tag they equipped here, if any.
+    #[serde(default)]
+    pub tag_id: Option<Snowflake>,
 }
 
 /// `GET /guilds/{id}/members`: up to `limit` (max 1000) after the given user id.
@@ -815,6 +890,42 @@ pub const MEMBERS_PAGE_MAX: u32 = 1000;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateGuildRequest {
     pub name: String,
+}
+
+/// `PATCH /guilds/{id}/banner`: a gradient. `color` 0 clears it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GuildBannerColorsRequest {
+    pub color: u32,
+    #[serde(default)]
+    pub color2: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateGuildTagRequest {
+    pub name: String,
+    #[serde(default)]
+    pub color: Option<u32>,
+    #[serde(default)]
+    pub badge: Option<String>,
+}
+
+/// `PATCH /guilds/{id}/tags/{tid}`: what's given is changed.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateGuildTagRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+}
+
+/// `PUT /guilds/{id}/members/@me/tag`: `None` removes your tag.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EquipTagRequest {
+    pub tag_id: Option<Snowflake>,
 }
 
 /// `PATCH /guilds/{id}`. `owner_id` hands the guild to another member

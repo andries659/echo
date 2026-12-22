@@ -352,6 +352,34 @@ pub fn guild_name(input: &str) -> Result<String, ValidationError> {
     Ok(t)
 }
 
+pub const TAG_NAME_MAX: usize = 4;
+
+/// A server tag's name: up to 4 letters or numbers, kept uppercase.
+pub fn tag_name(input: &str) -> Result<String, ValidationError> {
+    let t = input.trim();
+    if t.is_empty() {
+        return Err(err("name", "Give the tag a name."));
+    }
+    if t.chars().count() > TAG_NAME_MAX {
+        return Err(err("name", format!("Keep it to {TAG_NAME_MAX} characters.")));
+    }
+    if !t.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err(err("name", "Use letters and numbers only."));
+    }
+    Ok(t.to_ascii_uppercase())
+}
+
+/// A server tag's badge: one of the known ids, or none.
+pub fn tag_badge(input: &str) -> Result<Option<String>, ValidationError> {
+    let v = optional_text(input, "badge", 32)?;
+    if let Some(b) = &v {
+        if !crate::api::TAG_BADGES.contains(&b.as_str()) {
+            return Err(err("badge", "Pick a badge."));
+        }
+    }
+    Ok(v)
+}
+
 /// Text channel names look like `general-chat`: lowercase, spaces become
 /// dashes, and only letters, numbers, `-` and `_` are kept. Voice channels
 /// and categories keep what you typed (one line, up to 100 characters).

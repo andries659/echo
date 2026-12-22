@@ -7,7 +7,7 @@
 use crate::db::Db;
 use crate::store::users::{public_cols, public_from_row};
 use echo_shared::api::{
-    ChannelKind, GuildBan, GuildMember, Invite, InviteGuild, Overwrite, OverwriteKind, Role,
+    ChannelKind, GuildBan, GuildMember, GuildTag, Invite, InviteGuild, Overwrite, OverwriteKind, Role,
 };
 use echo_shared::{Permissions, Snowflake};
 use sqlx::any::AnyRow;
@@ -20,19 +20,31 @@ pub struct GuildRow {
     pub owner_id: i64,
     pub name: String,
     pub icon_key: Option<String>,
+    pub banner_key: Option<String>,
+    pub banner_color: Option<u32>,
+    pub banner_color2: Option<u32>,
 }
 
 pub async fn get(db: &Db, id: i64) -> Result<Option<GuildRow>, sqlx::Error> {
-    let r = sqlx::query("SELECT id, owner_id, name, icon_key FROM guilds WHERE id = $1")
-        .bind(id)
-        .fetch_optional(&db.pool)
-        .await?;
+    let r = sqlx::query(
+        "SELECT id, owner_id, name, icon_key, banner_key, banner_color, banner_color2 FROM guilds WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&db.pool)
+    .await?;
     r.map(|r| {
+        let color: Option<i64> = r.try_get("banner_color")?;
+        let color2: Option<i64> = r.try_get("banner_color2")?;
+        let color = color.filter(|c| *c > 0).map(|c| c as u32);
         Ok(GuildRow {
             id: r.try_get("id")?,
             owner_id: r.try_get("owner_id")?,
             name: r.try_get("name")?,
             icon_key: r.try_get("icon_key")?,
+            banner_key: r.try_get("banner_key")?,
+            banner_color: color,
+            // A gradient needs a first colour.
+            banner_color2: color2.filter(|c| *c > 0 && color.is_some()).map(|c| c as u32),
         })
     })
     .transpose()
@@ -136,6 +148,149 @@ pub async fn set_icon(db: &Db, id: i64, key: Option<&str>) -> Result<Option<Stri
         .await?;
     tx.commit().await?;
     Ok(old)
+}
+
+/// Point the banner at `key` (or clear it). Returns the key it replaced.
+pub async fn set_banner(db: &Db, id: i64, key: Option<&str>) -> Result<Option<String>, sqlx::Error> {
+    let mut tx = db.pool.begin().await?;
+    let old: Option<String> = sqlx::query("SELECT banner_key FROM guilds WHERE id = $1")
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .map(|r| r.try_get("banner_key"))
+        .transpose()?
+        .flatten();
+    sqlx::query("UPDATE guilds SET banner_key = $1 WHERE id = $2")
+        .bind(key)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(old)
+}
+
+/// A gradient banner (0, 0 clears it).
+pub async fn set_banner_colors(db: &Db, id: i64, color: u32, color2: u32) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE guilds SET banner_color = $1, banner_color2 = $2 WHERE id = $3")
+        .bind((color > 0).then_some(i64::from(color)))
+        .bind((color > 0 && color2 > 0).then_some(i64::from(color2)))
+        .bind(id)
+        .execute(&db.pool)
+        .await?;
+    Ok(())
+}
+
+// ───────────────────────────── tags ─────────────────────────────
+
+fn tag_from_row(r: &AnyRow) -> Result<GuildTag, sqlx::Error> {
+    let color: Option<i64> = r.try_get("color")?;
+    Ok(GuildTag {
+        id: Snowflake(r.try_get("id")?),
+        name: r.try_get("name")?,
+        color: color.filter(|c| *c > 0).map(|c| c as u32),
+        badge: r.try_get("badge")?,
+        enabled: r.try_get::<i64, _>("enabled")? != 0,
+    })
+}
+
+pub async fn tags(db: &Db, guild: i64) -> Result<Vec<GuildTag>, sqlx::Error> {
+    let rows = sqlx::query(
+        "SELECT id, name, color, badge, enabled FROM guild_tags WHERE guild_id = $1 ORDER BY position, id",
+    )
+    .bind(guild)
+    .fetch_all(&db.pool)
+    .await?;
+    rows.iter().map(tag_from_row).collect()
+}
+
+pub async fn tag_count(db: &Db, guild: i64) -> Result<i64, sqlx::Error> {
+    let r = sqlx::query("SELECT COUNT(*) AS n FROM guild_tags WHERE guild_id = $1")
+        .bind(guild)
+        .fetch_one(&db.pool)
+        .await?;
+    r.try_get("n")
+}
+
+pub async fn create_tag(
+    db: &Db,
+    id: i64,
+    guild: i64,
+    name: &str,
+    color: Option<u32>,
+    badge: Option<&str>,
+    now: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO guild_tags (id, guild_id, name, color, badge, position, created_at) \
+         VALUES ($1, $2, $3, $4, $5, (SELECT COALESCE(MAX(position), -1) + 1 FROM guild_tags WHERE guild_id = $2), $6)",
+    )
+    .bind(id)
+    .bind(guild)
+    .bind(name)
+    .bind(color.filter(|c| *c > 0).map(i64::from))
+    .bind(badge)
+    .bind(now)
+    .execute(&db.pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn update_tag(
+    db: &Db,
+    guild: i64,
+    id: i64,
+    name: &str,
+    color: Option<u32>,
+    badge: Option<&str>,
+    enabled: bool,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE guild_tags SET name = $1, color = $2, badge = $3, enabled = $4 WHERE id = $5 AND guild_id = $6",
+    )
+    .bind(name)
+    .bind(color.filter(|c| *c > 0).map(i64::from))
+    .bind(badge)
+    .bind(i64::from(enabled))
+    .bind(id)
+    .bind(guild)
+    .execute(&db.pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn delete_tag(db: &Db, guild: i64, id: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE guild_members SET tag_id = NULL WHERE guild_id = $1 AND tag_id = $2")
+        .bind(guild)
+        .bind(id)
+        .execute(&db.pool)
+        .await?;
+    sqlx::query("DELETE FROM guild_tags WHERE id = $1 AND guild_id = $2")
+        .bind(id)
+        .bind(guild)
+        .execute(&db.pool)
+        .await?;
+    Ok(())
+}
+
+/// Equip (or clear) a member's tag. Returns false if the tag isn't in the guild.
+pub async fn set_member_tag(db: &Db, guild: i64, user: i64, tag: Option<i64>) -> Result<bool, sqlx::Error> {
+    if let Some(t) = tag {
+        let found = sqlx::query("SELECT 1 FROM guild_tags WHERE id = $1 AND guild_id = $2")
+            .bind(t)
+            .bind(guild)
+            .fetch_optional(&db.pool)
+            .await?;
+        if found.is_none() {
+            return Ok(false);
+        }
+    }
+    sqlx::query("UPDATE guild_members SET tag_id = $1 WHERE guild_id = $2 AND user_id = $3")
+        .bind(tag)
+        .bind(guild)
+        .bind(user)
+        .execute(&db.pool)
+        .await?;
+    Ok(true)
 }
 
 /// Delete the guild. Channels, messages, roles, members and invites go
@@ -266,7 +421,7 @@ pub async fn share_guild(db: &Db, a: i64, b: i64) -> Result<bool, sqlx::Error> {
 
 fn member_select() -> String {
     format!(
-        "SELECT m.nickname AS nickname, m.joined_at AS joined_at, {} \
+        "SELECT m.nickname AS nickname, m.joined_at AS joined_at, m.tag_id AS tag_id, {} \
          FROM guild_members m JOIN users u ON u.id = m.user_id WHERE m.guild_id = $1",
         public_cols("u", "u_")
     )
@@ -281,6 +436,7 @@ fn member_from_row(r: &AnyRow, roles: &HashMap<i64, Vec<i64>>) -> Result<GuildMe
         user,
         nickname: r.try_get("nickname")?,
         joined_at: r.try_get("joined_at")?,
+        tag_id: r.try_get::<Option<i64>, _>("tag_id")?.map(Snowflake),
     })
 }
 

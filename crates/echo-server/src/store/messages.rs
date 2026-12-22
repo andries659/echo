@@ -189,7 +189,9 @@ pub async fn hydrate(db: &Db, msgs: &mut [Message], viewer: i64) -> Result<(), s
         msgs[by_id[&mid]].embeds.push(e);
     }
     let rows = sqlx::query(&format!(
-        "SELECT message_id, sticker_id, name, image_key FROM message_stickers WHERE message_id IN ({ids})"
+        "SELECT ms.message_id, ms.sticker_id, ms.name, ms.image_key, g.id AS guild_id, g.name AS guild_name, g.icon_key AS guild_icon \
+         FROM message_stickers ms LEFT JOIN guild_stickers gs ON gs.id = ms.sticker_id \
+         LEFT JOIN guilds g ON g.id = gs.guild_id WHERE ms.message_id IN ({ids})"
     ))
     .fetch_all(&db.pool)
     .await?;

@@ -22,11 +22,12 @@ use axum::response::{Html, IntoResponse};
 use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use echo_shared::api::{
-    ChannelKind, ChannelPosition, CreateChannelRequest, CreateGuildRequest, CreateInviteRequest,
-    CreateRoleRequest, Guild, GuildBan, GuildMember, Invite, InvitePreview, MembersQuery,
-    Overwrite, OverwriteKind, PutOverwriteRequest, RolePosition, UpdateChannelRequest,
-    UpdateGuildRequest, UpdateMemberRequest, UpdateRoleRequest, INVITE_MAX_AGES,
-    INVITE_MAX_USES, MEMBERS_PAGE_MAX,
+    ChannelKind, ChannelPosition, CreateChannelRequest, CreateGuildRequest, CreateGuildTagRequest,
+    CreateInviteRequest, CreateRoleRequest, EquipTagRequest, Guild, GuildBan, GuildBannerColorsRequest,
+    GuildMember, Invite, InvitePreview, MembersQuery, Overwrite, OverwriteKind, PutOverwriteRequest,
+    RolePosition, UpdateChannelRequest, UpdateGuildRequest, UpdateGuildTagRequest, UpdateMemberRequest,
+    UpdateRoleRequest, GUILD_BANNER_UPLOAD_MAX, INVITE_MAX_AGES, INVITE_MAX_USES, MEMBERS_PAGE_MAX,
+    TAGS_PER_GUILD_MAX,
 };
 use echo_shared::gateway::Event;
 use echo_shared::{validate, Permissions, Snowflake};
@@ -52,7 +53,11 @@ pub fn router() -> Router<AppState> {
         .route("/guilds/{id}/roles", post(create_role).patch(reorder_roles))
         .route("/guilds/{id}/roles/{role}", patch(update_role).delete(delete_role))
         .route("/guilds/{id}/members", get(list_members))
+        .route("/guilds/{id}/members/@me/tag", put(equip_tag))
         .route("/guilds/{id}/members/{user}", patch(update_member).delete(kick_member))
+        .route("/guilds/{id}/banner/colors", patch(set_banner_colors))
+        .route("/guilds/{id}/tags", post(create_tag))
+        .route("/guilds/{id}/tags/{tag}", patch(update_tag).delete(delete_tag))
         .route("/guilds/{id}/bans", get(list_bans))
         .route("/guilds/{id}/bans/{user}", put(ban_member).delete(unban_member))
         .route("/guilds/{id}/invites", get(list_invites).post(create_invite))
@@ -61,9 +66,11 @@ pub fn router() -> Router<AppState> {
         .route("/invite/{code}", get(invite_page))
 }
 
-/// Icon upload, mounted with the larger body limit.
+/// Picture uploads, mounted with the larger body limit.
 pub fn upload_router() -> Router<AppState> {
-    Router::new().route("/guilds/{id}/icon", put(set_icon).delete(clear_icon))
+    Router::new()
+        .route("/guilds/{id}/icon", put(set_icon).delete(clear_icon))
+        .route("/guilds/{id}/banner", put(set_banner).delete(clear_banner))
 }
 
 fn admin_limit(state: &AppState, user: i64) -> AppResult<()> {
@@ -174,6 +181,9 @@ async fn delete_guild(
     if let Some(key) = &ctx.guild.icon_key {
         crate::routes::users::forget_media(&state, key).await?;
     }
+    if let Some(key) = &ctx.guild.banner_key {
+        crate::routes::users::forget_media(&state, key).await?;
+    }
     for key in &expression_keys {
         crate::routes::users::forget_media(&state, key).await?;
     }
@@ -241,6 +251,164 @@ async fn replace_icon(state: &AppState, ctx: &Ctx, key: Option<&str>) -> AppResu
     Ok(Json(guilds::guild_for(state, ctx.guild.id, ctx.user).await?))
 }
 
+// ───────────────────────────── banner ─────────────────────────────
+
+async fn set_banner(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<Snowflake>,
+    body: Bytes,
+) -> AppResult<Json<Guild>> {
+    let ctx = Ctx::load(&state, id.0, auth.user_id).await?;
+    ctx.require(Permissions::MANAGE_GUILD, "change this community's banner")?;
+    if body.len() > GUILD_BANNER_UPLOAD_MAX {
+        return Err(AppError::Validation {
+            field: "banner",
+            message: format!("Banners can be up to {} MB.", GUILD_BANNER_UPLOAD_MAX / 1024 / 1024),
+        });
+    }
+    state
+        .limiter
+        .check(&format!("media:{}", ctx.user), Limit::PROFILE_MEDIA_PER_USER)?;
+    let processed = tokio::task::spawn_blocking(move || media::process(media::Kind::Banner, &body))
+        .await
+        .map_err(|e| AppError::Internal(anyhow::anyhow!("image task failed: {e}")))??;
+    let key = state
+        .media
+        .put(&processed)
+        .await
+        .map_err(|e| AppError::Internal(anyhow::anyhow!("storing image: {e}")))?;
+    replace_banner(&state, &ctx, Some(&key)).await
+}
+
+async fn clear_banner(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<Snowflake>,
+) -> AppResult<Json<Guild>> {
+    let ctx = Ctx::load(&state, id.0, auth.user_id).await?;
+    ctx.require(Permissions::MANAGE_GUILD, "change this community's banner")?;
+    replace_banner(&state, &ctx, None).await
+}
+
+async fn replace_banner(state: &AppState, ctx: &Ctx, key: Option<&str>) -> AppResult<Json<Guild>> {
+    let old = store::guilds::set_banner(&state.db, ctx.guild.id, key).await?;
+    if let Some(old) = old.filter(|o| Some(o.as_str()) != key) {
+        crate::routes::users::forget_media(state, &old).await?;
+    }
+    guilds::broadcast(state, ctx.guild.id).await?;
+    Ok(Json(guilds::guild_for(state, ctx.guild.id, ctx.user).await?))
+}
+
+/// A gradient banner instead of a picture (0 clears it).
+async fn set_banner_colors(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<Snowflake>,
+    Json(req): Json<GuildBannerColorsRequest>,
+) -> AppResult<Json<Guild>> {
+    let ctx = Ctx::load(&state, id.0, auth.user_id).await?;
+    ctx.require(Permissions::MANAGE_GUILD, "change this community's banner")?;
+    store::guilds::set_banner_colors(&state.db, id.0, req.color & 0xFFFFFF, req.color2 & 0xFFFFFF).await?;
+    guilds::broadcast(&state, id.0).await?;
+    Ok(Json(guilds::guild_for(&state, id.0, ctx.user).await?))
+}
+
+// ───────────────────────────── tags ─────────────────────────────
+
+async fn create_tag(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<Snowflake>,
+    Json(req): Json<CreateGuildTagRequest>,
+) -> AppResult<Json<Guild>> {
+    let ctx = Ctx::load(&state, id.0, auth.user_id).await?;
+    ctx.require(Permissions::MANAGE_GUILD, "manage this community's tags")?;
+    admin_limit(&state, ctx.user)?;
+    let name = validate::tag_name(&req.name)?;
+    let badge = match &req.badge {
+        Some(b) => validate::tag_badge(b)?,
+        None => None,
+    };
+    if store::guilds::tag_count(&state.db, id.0).await? >= TAGS_PER_GUILD_MAX as i64 {
+        return Err(AppError::conflict(
+            "limit_reached",
+            format!("A community can have up to {TAGS_PER_GUILD_MAX} tags."),
+        ));
+    }
+    store::guilds::create_tag(
+        &state.db,
+        new_id(&state)?,
+        id.0,
+        &name,
+        req.color.map(|c| c & 0xFFFFFF),
+        badge.as_deref(),
+        now_ms(),
+    )
+    .await?;
+    guilds::broadcast(&state, id.0).await?;
+    Ok(Json(guilds::guild_for(&state, id.0, ctx.user).await?))
+}
+
+async fn update_tag(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((id, tag)): Path<(Snowflake, Snowflake)>,
+    Json(req): Json<UpdateGuildTagRequest>,
+) -> AppResult<Json<Guild>> {
+    let ctx = Ctx::load(&state, id.0, auth.user_id).await?;
+    ctx.require(Permissions::MANAGE_GUILD, "manage this community's tags")?;
+    admin_limit(&state, ctx.user)?;
+    let current = store::guilds::tags(&state.db, id.0)
+        .await?
+        .into_iter()
+        .find(|t| t.id == tag)
+        .ok_or(AppError::NotFound)?;
+    let name = match &req.name {
+        Some(n) => validate::tag_name(n)?,
+        None => current.name,
+    };
+    let color = req.color.map(|c| c & 0xFFFFFF).or(current.color);
+    let badge = match &req.badge {
+        Some(b) => validate::tag_badge(b)?,
+        None => current.badge,
+    };
+    let enabled = req.enabled.unwrap_or(current.enabled);
+    store::guilds::update_tag(&state.db, id.0, tag.0, &name, color, badge.as_deref(), enabled).await?;
+    guilds::broadcast(&state, id.0).await?;
+    Ok(Json(guilds::guild_for(&state, id.0, ctx.user).await?))
+}
+
+async fn delete_tag(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((id, tag)): Path<(Snowflake, Snowflake)>,
+) -> AppResult<Json<Guild>> {
+    let ctx = Ctx::load(&state, id.0, auth.user_id).await?;
+    ctx.require(Permissions::MANAGE_GUILD, "manage this community's tags")?;
+    admin_limit(&state, ctx.user)?;
+    store::guilds::delete_tag(&state.db, id.0, tag.0).await?;
+    guilds::broadcast(&state, id.0).await?;
+    Ok(Json(guilds::guild_for(&state, id.0, ctx.user).await?))
+}
+
+/// Equip one tag (or none) beside your own name.
+async fn equip_tag(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<Snowflake>,
+    Json(req): Json<EquipTagRequest>,
+) -> AppResult<Json<GuildMember>> {
+    let ctx = Ctx::load(&state, id.0, auth.user_id).await?;
+    if !store::guilds::set_member_tag(&state.db, id.0, ctx.user, req.tag_id.map(|t| t.0)).await? {
+        return Err(AppError::BadRequest("That tag doesn't exist in this community.".into()));
+    }
+    let member = store::guilds::member_full(&state.db, id.0, ctx.user)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    Ok(Json(member))
+}
+
 // ───────────────────────────── channels ─────────────────────────────
 
 async fn create_channel(
@@ -252,9 +420,9 @@ async fn create_channel(
     let ctx = Ctx::load(&state, id.0, auth.user_id).await?;
     ctx.require(Permissions::MANAGE_CHANNELS, "create channels")?;
     admin_limit(&state, ctx.user)?;
-    let name = validate::channel_name(&req.name, req.kind == ChannelKind::Text)?;
+    let name = validate::channel_name(&req.name, req.kind.is_text())?;
     let topic = match (&req.topic, req.kind) {
-        (Some(t), ChannelKind::Text) => validate::topic(t)?,
+        (Some(t), k) if k.is_text() => validate::topic(t)?,
         _ => None,
     };
     let parent = match (req.parent_id, req.kind) {
@@ -320,11 +488,11 @@ async fn update_channel(
     }
     admin_limit(&state, ctx.user)?;
     let name = match &req.name {
-        Some(n) => validate::channel_name(n, row.kind == ChannelKind::Text)?,
+        Some(n) => validate::channel_name(n, row.kind.is_text())?,
         None => row.name.clone(),
     };
     let topic = match (&req.topic, row.kind) {
-        (Some(t), ChannelKind::Text) => validate::topic(t)?,
+        (Some(t), k) if k.is_text() => validate::topic(t)?,
         (Some(_), _) => None,
         (None, _) => row.topic.clone(),
     };

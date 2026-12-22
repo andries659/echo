@@ -6,8 +6,8 @@
 //! (including GPS location), comments and anything else hidden in the file,
 //! and a file that only pretends to be an image fails to decode.
 //!
-//! The one exception is an animated GIF used as a community emoji or
-//! sticker: re-encoding would flatten it, so it is kept as a GIF after the
+//! The one exception is an animated GIF used as a community emoji, sticker
+//! or banner: re-encoding would flatten it, so it is kept as a GIF after the
 //! same decode checks, with its metadata blocks stripped (see `keep_gif`).
 //!
 //! Stored files are named by the SHA-256 of their bytes, so names can't be
@@ -195,10 +195,14 @@ pub fn process(kind: Kind, input: &[u8]) -> Result<Processed, AppError> {
     // they are (only metadata is dropped), because re-encoding would flatten
     // it. A still GIF takes the normal path below and is shrunk like any
     // picture.
-    if format == Some(ImageFormat::Gif) && matches!(kind, Kind::Emoji | Kind::Sticker) {
+    if format == Some(ImageFormat::Gif) && matches!(kind, Kind::Emoji | Kind::Sticker | Kind::Banner) {
         let (gif, frames) = keep_gif(input).map_err(|m| invalid(kind, &m))?;
         if frames > 1 {
-            let max = if kind == Kind::Emoji { 256 } else { 512 };
+            let max = match kind {
+                Kind::Emoji => 256,
+                Kind::Sticker => 512,
+                _ => 960,
+            };
             if img.width() > max || img.height() > max {
                 return Err(invalid(
                     kind,

@@ -1,7 +1,7 @@
 //! A community's own emoji and stickers.
 
 use crate::db::Db;
-use echo_shared::api::{GuildEmoji, GuildSticker, MessageSticker};
+use echo_shared::api::{EmojiGuild, GuildEmoji, GuildSticker, MessageSticker};
 use echo_shared::Snowflake;
 use sqlx::Row;
 
@@ -10,6 +10,8 @@ pub struct EmojiRow {
     pub id: i64,
     pub name: String,
     pub image_key: String,
+    /// Set when looked up by id across communities.
+    pub guild: Option<EmojiGuild>,
 }
 
 pub struct StickerRow {
@@ -21,7 +23,7 @@ pub struct StickerRow {
 
 impl EmojiRow {
     pub fn into_api(self) -> GuildEmoji {
-        GuildEmoji { id: Snowflake(self.id), name: self.name, image_url: crate::media::url(&self.image_key) }
+        GuildEmoji { id: Snowflake(self.id), name: self.name, image_url: crate::media::url(&self.image_key), guild: self.guild }
     }
 }
 
@@ -42,7 +44,7 @@ pub async fn emojis(db: &Db, guild: i64) -> Result<Vec<EmojiRow>, sqlx::Error> {
         .fetch_all(&db.pool)
         .await?;
     rows.iter()
-        .map(|r| Ok(EmojiRow { id: r.try_get("id")?, name: r.try_get("name")?, image_key: r.try_get("image_key")? }))
+        .map(|r| Ok(EmojiRow { id: r.try_get("id")?, name: r.try_get("name")?, image_key: r.try_get("image_key")?, guild: None }))
         .collect()
 }
 
@@ -78,14 +80,27 @@ pub async fn emojis_by_ids(db: &Db, ids: &[i64]) -> Result<Vec<(i64, EmojiRow)>,
     }
     // Ids are numbers we parsed ourselves, so inlining them is safe.
     let list = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
-    let rows = sqlx::query(&format!("SELECT id, guild_id, name, image_key FROM guild_emojis WHERE id IN ({list})"))
-        .fetch_all(&db.pool)
-        .await?;
+    let rows = sqlx::query(&format!(
+        "SELECT e.id, e.guild_id, e.name, e.image_key, g.name AS guild_name, g.icon_key AS guild_icon \
+         FROM guild_emojis e JOIN guilds g ON g.id = e.guild_id WHERE e.id IN ({list})"
+    ))
+    .fetch_all(&db.pool)
+    .await?;
     rows.iter()
         .map(|r| {
+            let guild_id: i64 = r.try_get("guild_id")?;
             Ok((
-                r.try_get("guild_id")?,
-                EmojiRow { id: r.try_get("id")?, name: r.try_get("name")?, image_key: r.try_get("image_key")? },
+                guild_id,
+                EmojiRow {
+                    id: r.try_get("id")?,
+                    name: r.try_get("name")?,
+                    image_key: r.try_get("image_key")?,
+                    guild: Some(EmojiGuild {
+                        id: Snowflake(guild_id),
+                        name: r.try_get("guild_name")?,
+                        icon_url: r.try_get::<Option<String>, _>("guild_icon")?.map(|k| crate::media::url(&k)),
+                    }),
+                },
             ))
         })
         .collect()
@@ -251,6 +266,14 @@ pub fn message_sticker(row: &sqlx::any::AnyRow) -> Result<(i64, MessageSticker),
             id: Snowflake(row.try_get("sticker_id")?),
             name: row.try_get("name")?,
             image_url: crate::media::url(&row.try_get::<String, _>("image_key")?),
+            guild: match row.try_get::<Option<i64>, _>("guild_id")? {
+                Some(id) => Some(EmojiGuild {
+                    id: Snowflake(id),
+                    name: row.try_get("guild_name")?,
+                    icon_url: row.try_get::<Option<String>, _>("guild_icon")?.map(|k| crate::media::url(&k)),
+                }),
+                None => None,
+            },
         },
     ))
 }

@@ -33,7 +33,7 @@ async fn in_guild(state: &AppState, guild: i64, user: i64, into: &mut Scope) -> 
         .ok_or(AppError::NotFound)?;
     let data = GuildData::load(state, guild).await?;
     let roles = store::guilds::member_roles(&state.db, guild, user).await?;
-    for c in data.channels.iter().filter(|c| c.kind == ChannelKind::Text) {
+    for c in data.channels.iter().filter(|c| c.kind.is_text()) {
         let p = data.perms_in(c.id, user, &roles);
         if p.contains(Permissions::VIEW_CHANNEL) && p.contains(Permissions::READ_HISTORY) {
             into.insert(c.id, Some(guild));

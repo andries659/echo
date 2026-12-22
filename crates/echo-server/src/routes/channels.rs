@@ -27,7 +27,7 @@ use echo_shared::api::{
     RelationshipKind, SendMessageRequest, MESSAGES_PAGE_DEFAULT, MESSAGES_PAGE_MAX,
 };
 use echo_shared::gateway::Event;
-use echo_shared::api::{ChannelKind, ATTACHMENTS_PER_MESSAGE_MAX};
+use echo_shared::api::ATTACHMENTS_PER_MESSAGE_MAX;
 use echo_shared::mentions;
 use echo_shared::{validate, Permissions, Snowflake};
 
@@ -654,7 +654,7 @@ impl Access {
 pub(super) async fn access(state: &AppState, channel_id: i64, user: i64) -> AppResult<Access> {
     if let Some(ctx) = guilds::ctx_for_channel(state, channel_id, user).await? {
         let (row, perms) = ctx.channel(state, channel_id).await?;
-        if row.kind != ChannelKind::Text {
+        if !row.kind.is_text() {
             return Err(AppError::BadRequest("Only text channels have messages.".into()));
         }
         return Ok(Access::Guild {

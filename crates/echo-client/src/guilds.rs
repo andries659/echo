@@ -74,6 +74,45 @@ impl SessionManager {
         self.authed_json(Method::DELETE, &format!("guilds/{id}/icon"), NO_BODY).await
     }
 
+    pub async fn upload_guild_banner(&self, id: Snowflake, bytes: Vec<u8>) -> Result<Guild, ClientError> {
+        self.authed_upload(&format!("guilds/{id}/banner"), bytes).await
+    }
+
+    pub async fn clear_guild_banner(&self, id: Snowflake) -> Result<Guild, ClientError> {
+        self.authed_json(Method::DELETE, &format!("guilds/{id}/banner"), NO_BODY).await
+    }
+
+    /// A gradient banner (0, 0 clears it).
+    pub async fn set_guild_banner_colors(&self, id: Snowflake, color: u32, color2: u32) -> Result<Guild, ClientError> {
+        let req = GuildBannerColorsRequest { color, color2 };
+        self.authed_json(Method::PATCH, &format!("guilds/{id}/banner/colors"), Some(&req)).await
+    }
+
+    pub async fn create_guild_tag(
+        &self,
+        guild: Snowflake,
+        name: &str,
+        color: Option<u32>,
+        badge: Option<&str>,
+    ) -> Result<Guild, ClientError> {
+        let req = CreateGuildTagRequest { name: name.into(), color, badge: badge.map(str::to_string) };
+        self.authed_json(Method::POST, &format!("guilds/{guild}/tags"), Some(&req)).await
+    }
+
+    pub async fn update_guild_tag(&self, guild: Snowflake, tag: Snowflake, req: &UpdateGuildTagRequest) -> Result<Guild, ClientError> {
+        self.authed_json(Method::PATCH, &format!("guilds/{guild}/tags/{tag}"), Some(req)).await
+    }
+
+    pub async fn delete_guild_tag(&self, guild: Snowflake, tag: Snowflake) -> Result<Guild, ClientError> {
+        self.authed_json(Method::DELETE, &format!("guilds/{guild}/tags/{tag}"), NO_BODY).await
+    }
+
+    /// Equip one tag beside your name (or none).
+    pub async fn equip_guild_tag(&self, guild: Snowflake, tag: Option<Snowflake>) -> Result<GuildMember, ClientError> {
+        let req = EquipTagRequest { tag_id: tag };
+        self.authed_json(Method::PUT, &format!("guilds/{guild}/members/@me/tag"), Some(&req)).await
+    }
+
     pub async fn create_channel(&self, guild: Snowflake, req: &CreateChannelRequest) -> Result<Guild, ClientError> {
         self.authed_json(Method::POST, &format!("guilds/{guild}/channels"), Some(req)).await
     }
