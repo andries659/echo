@@ -327,3 +327,6 @@ Compiled and tested: server unit tests, `embeds` (7) and `activity` (3) integrat
 - Not built: other activity sources, Android check of the Spotify sign-in, listen-along.
 - Still open from before: Android notification Reply / Mark-as-read actions can't be tested here.
 
+## Phase 8j: right-click menus
+
+Rebuilt the right-click menus for communities, channels and conversations on a new `ContextMenu` (separators, ticks, flyout submenus, keyboard). Mute for a time, set the notification level, hide muted channels, invite, edit and delete channels, remove friend, block and more, all real actions. See [docs/CONTEXT_MENUS.md](docs/CONTEXT_MENUS.md).

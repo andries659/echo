@@ -14,6 +14,8 @@ import { NewDmDialog } from "../home/NewDmDialog";
 import { GuildNav } from "../guild/GuildSidebar";
 import { VoiceBar } from "../voice/VoiceBar";
 import { UserPanel } from "./UserPanel";
+import { DmContextMenu } from "./DmContextMenu";
+import { contextMenuAt } from "../../lib/longPress";
 import { UserTagChip } from "../guild/RoleIcon";
 
 /**
@@ -61,6 +63,7 @@ function HomeNav() {
   const [filter, setFilter] = useState("");
   const [picking, setPicking] = useState(false);
   const [notifyFor, setNotifyFor] = useState<string | null>(null);
+  const [dmMenu, setDmMenu] = useState<{ id: string; at: { x: number; y: number } } | null>(null);
   const notif = useLive((s) => s.notif);
   const paneVisible = usePaneVisible();
 
@@ -145,7 +148,7 @@ function HomeNav() {
             const ov = findOverride(notif, "channel", d.id);
             const silenced = isMuted(ov) || ov?.level === "nothing";
             return (
-              <li key={d.id} className="group relative">
+              <li key={d.id} className="group relative" onContextMenu={(e) => setDmMenu({ id: d.id, at: contextMenuAt(e) })}>
                 {unread && (
                   <span
                     aria-hidden
@@ -194,6 +197,9 @@ function HomeNav() {
       </div>
 
       {picking && <NewDmDialog onClose={() => setPicking(false)} />}
+      {dmMenu && dms[dmMenu.id] && (
+        <DmContextMenu key={dmMenu.id} dm={dms[dmMenu.id]} at={dmMenu.at} onDone={() => setDmMenu(null)} />
+      )}
       {notifyFor && dms[notifyFor] && (
         <NotificationDialog
           scope="channel"

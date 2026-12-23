@@ -1,6 +1,5 @@
 import clsx from "clsx";
 import {
-  CheckCheck,
   ChevronDown,
   ChevronRight,
   FolderPlus,
@@ -20,7 +19,7 @@ import { usePaneVisible } from "../../lib/media";
 import { canIn, canOpenSettings, has, isOwner } from "../../lib/permissions";
 import type { ChannelKind, Guild, GuildChannel } from "../../lib/types";
 import { useMe } from "../../stores/auth";
-import { channelBadge, expectDeparture, useLive } from "../../stores/live";
+import { channelBadge, expectDeparture, isUnread, useLive } from "../../stores/live";
 import { findOverride, isMuted } from "../../lib/notifications";
 import { NotificationDialog } from "../notifications/NotificationDialog";
 import { PingBadge } from "../notifications/PingBadge";
@@ -34,7 +33,10 @@ import { InviteDialog } from "./InviteDialog";
 import { NicknameDialog } from "./NicknameDialog";
 import { GuildSettings } from "./GuildSettings";
 import { GuildIcon } from "./GuildIcon";
-import { ActionMenu } from "../ui/ActionMenu";
+import { ContextMenu, type MenuItem } from "../ui/ContextMenu";
+import { notifyItems } from "../../lib/notifyMenu";
+import { useSidebar } from "../../stores/sidebar";
+import { channelIsMuted, copyText } from "./GuildContextMenu";
 import { contextMenuAt, useLongPress } from "../../lib/longPress";
 import { channelIcon } from "./ChannelIcon";
 
@@ -45,7 +47,9 @@ type Open =
   | { kind: "leave" }
   | { kind: "notify"; scope: "guild" | "channel"; id: string; title: string; inherits: string }
   | { kind: "create"; channelKind: ChannelKind; parentId: string | null }
-  | { kind: "edit"; channel: GuildChannel };
+  | { kind: "edit"; channel: GuildChannel }
+  | { kind: "delete"; channel: GuildChannel }
+  | { kind: "inviteTo" };
 
 /** A community's channel list: its header menu, categories and channels. */
 export function GuildNav({
@@ -69,15 +73,21 @@ export function GuildNav({
   const [open, setOpen] = useState<Open | null>(null);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const manage = has(guild.permissions, "MANAGE_CHANNELS");
+  const hideMuted = useSidebar((s) => !!s.hideMuted[guild.id]);
+  // Re-evaluate when your notification settings change.
+  useLive((s) => s.notif);
+  const [catMenu, setCatMenu] = useState<{ cat: GuildChannel; at: { x: number; y: number } } | null>(null);
   const owner = isOwner(guild, me?.id);
   const close = () => setOpen(null);
 
   // Loose channels first, then each category followed by its children (the
   // server already sends them in this order).
-  const loose = guild.channels.filter((c) => c.kind !== "category" && !c.parent_id);
-  const categories = guild.channels.filter((c) => c.kind === "category");
-  const childrenOf = (id: string) => guild.channels.filter((c) => c.parent_id === id);
   const activeId = paneVisible && view.kind === "channel" && view.guildId === guild.id ? view.channelId : null;
+  // "Hide muted channels" leaves out channels you muted, except the one you have open.
+  const shown = (c: GuildChannel) => !hideMuted || c.id === activeId || !channelIsMuted(c.id);
+  const loose = guild.channels.filter((c) => c.kind !== "category" && !c.parent_id && shown(c));
+  const categories = guild.channels.filter((c) => c.kind === "category");
+  const childrenOf = (id: string) => guild.channels.filter((c) => c.parent_id === id && shown(c));
   const bannerSrc = mediaSrc(guild.banner_url);
   const gradient = bannerGradient(guild.banner_color, guild.banner_color2);
   const needle = query?.trim().toLowerCase() ?? "";
@@ -96,6 +106,8 @@ export function GuildNav({
         onOpenChannel?.();
       }}
       onEdit={canIn(c, "MANAGE_CHANNELS") ? () => setOpen({ kind: "edit", channel: c }) : undefined}
+      onDelete={canIn(c, "MANAGE_CHANNELS") ? () => setOpen({ kind: "delete", channel: c }) : undefined}
+      onInvite={has(guild.permissions, "CREATE_INVITE") ? () => setOpen({ kind: "inviteTo" }) : undefined}
       onNotify={() =>
         setOpen({ kind: "notify", scope: "channel", id: c.id, title: `#${c.name} in ${guild.name}`, inherits: `Same as ${guild.name}` })
       }
@@ -202,7 +214,10 @@ export function GuildNav({
               const kids = childrenOf(cat.id);
               return (
                 <section key={cat.id} className="mt-4">
-                  <div className="group flex items-center pr-1">
+                  <div
+                    className="group flex items-center pr-1"
+                    onContextMenu={(e) => setCatMenu({ cat, at: contextMenuAt(e) })}
+                  >
                     <button
                       type="button"
                       onClick={() => setCollapsed((c) => ({ ...c, [cat.id]: !shut }))}
@@ -248,6 +263,38 @@ export function GuildNav({
       </div>
 
       {open?.kind === "invite" && <InviteDialog guild={guild} onClose={close} />}
+      {open?.kind === "inviteTo" && <InviteDialog guild={guild} onClose={close} />}
+      {open?.kind === "delete" && (
+        <ConfirmDialog
+          title={`Delete ${open.channel.kind === "category" ? "category" : "channel"} ${open.channel.name}?`}
+          body={
+            open.channel.kind === "category"
+              ? "The category goes; its channels stay, without a category."
+              : open.channel.kind === "voice"
+                ? "The voice channel is removed for everyone."
+                : "Every message in it is deleted for everyone. This can't be undone."
+          }
+          action="Delete"
+          onClose={close}
+          onConfirm={async () => {
+            useLive.getState().putGuild(await api.deleteChannel(open.channel.id));
+          }}
+        />
+      )}
+      {catMenu && (
+        <ContextMenu
+          at={catMenu.at}
+          label={catMenu.cat.name}
+          onClose={() => setCatMenu(null)}
+          items={categoryItems(
+            catMenu.cat,
+            guild,
+            !!collapsed[catMenu.cat.id],
+            (v) => setCollapsed((c) => ({ ...c, [catMenu.cat.id]: v })),
+            setOpen,
+          )}
+        />
+      )}
       {open?.kind === "notify" && (
         <NotificationDialog scope={open.scope} id={open.id} title={open.title} inherits={open.inherits} onClose={close} />
       )}
@@ -285,6 +332,8 @@ function ChannelRow({
   active,
   onOpen,
   onEdit,
+  onDelete,
+  onInvite,
   onNotify,
 }: {
   channel: GuildChannel;
@@ -292,6 +341,8 @@ function ChannelRow({
   active: boolean;
   onOpen: () => void;
   onEdit?: () => void;
+  onDelete?: () => void;
+  onInvite?: () => void;
   onNotify: () => void;
 }) {
   const notif = useLive((s) => s.notif);
@@ -385,31 +436,71 @@ function ChannelRow({
       </div>
       {voice && <VoiceParticipants guild={guild} channel={c} />}
       {menu && (
-        <ActionMenu
+        <ContextMenu
           at={menu}
-          title={c.name}
+          label={c.name}
           onClose={() => setMenu(null)}
-          actions={[
-            {
-              label: "Mark as read",
-              icon: CheckCheck,
-              onSelect: () => useLive.getState().markRead(c.id),
-            },
-            ...(voice
-              ? []
-              : [
-                  {
-                    label: "Notification settings",
-                    icon: Bell,
-                    onSelect: onNotify,
-                  },
-                ]),
-          ]}
-          more={onEdit ? [{ label: c.kind === "category" ? "Edit category" : "Edit channel", icon: Settings, onSelect: onEdit }] : undefined}
+          items={(() => {
+            const out: MenuItem[] = [
+              {
+                kind: "item",
+                label: "Mark as read",
+                disabled: voice || !isUnread(c),
+                onSelect: () => useLive.getState().markRead(c.id),
+              },
+            ];
+            if (onInvite) out.push({ kind: "separator" }, { kind: "item", label: "Invite people", onSelect: onInvite });
+            if (!voice) {
+              out.push(
+                { kind: "separator" },
+                ...notifyItems({ scope: "channel", id: c.id, noun: "channel", inheritLabel: "Use server default" }),
+              );
+            }
+            if (onEdit || onDelete) {
+              out.push({ kind: "separator" });
+              if (onEdit) out.push({ kind: "item", label: "Edit channel", onSelect: onEdit });
+              if (onDelete) out.push({ kind: "item", label: "Delete channel", danger: true, onSelect: onDelete });
+            }
+            out.push({ kind: "separator" }, { kind: "item", label: "Copy channel ID", onSelect: () => void copyText(c.id, "the channel ID") });
+            return out;
+          })()}
         />
       )}
     </li>
   );
+}
+
+/** The right-click menu on a category header. */
+function categoryItems(
+  cat: GuildChannel,
+  guild: Guild,
+  shut: boolean,
+  setShut: (v: boolean) => void,
+  setOpen: (o: Open) => void,
+): MenuItem[] {
+  const kids = guild.channels.filter((c) => c.parent_id === cat.id && c.kind === "text");
+  const manage = canIn(cat, "MANAGE_CHANNELS");
+  const out: MenuItem[] = [
+    {
+      kind: "item",
+      label: "Mark as read",
+      disabled: !kids.some(isUnread),
+      onSelect: () => {
+        for (const k of kids) useLive.getState().markRead(k.id);
+      },
+    },
+    { kind: "item", label: shut ? "Expand category" : "Collapse category", onSelect: () => setShut(!shut) },
+  ];
+  if (manage) {
+    out.push(
+      { kind: "separator" },
+      { kind: "item", label: "Create channel", onSelect: () => setOpen({ kind: "create", channelKind: "text", parentId: cat.id }) },
+      { kind: "item", label: "Edit category", onSelect: () => setOpen({ kind: "edit", channel: cat }) },
+      { kind: "item", label: "Delete category", danger: true, onSelect: () => setOpen({ kind: "delete", channel: cat }) },
+    );
+  }
+  out.push({ kind: "separator" }, { kind: "item", label: "Copy category ID", onSelect: () => void copyText(cat.id, "the category ID") });
+  return out;
 }
 
 function Menu({ onClose, children }: { onClose: () => void; children: React.ReactNode }) {
