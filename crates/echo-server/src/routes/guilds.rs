@@ -22,6 +22,7 @@ use axum::response::{Html, IntoResponse};
 use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use echo_shared::api::{
+    Presence, ServerCard, GUILD_DESCRIPTION_MAX, GUILD_TRAITS_MAX, GUILD_TRAIT_LEN_MAX,
     ChannelKind, ChannelPosition, CreateChannelRequest, CreateGuildRequest, CreateGuildTagRequest,
     CreateInviteRequest, CreateRoleRequest, EquipTagRequest, Guild, GuildBan, GuildBannerColorsRequest,
     GuildMember, Invite, InvitePreview, MembersQuery, Overwrite, OverwriteKind, PutOverwriteRequest,
@@ -44,6 +45,8 @@ pub fn router() -> Router<AppState> {
         .route("/users/@me/guilds", get(my_guilds))
         .route("/users/@me/guilds/{id}", delete(leave_guild))
         .route("/guilds/{id}", get(get_guild).patch(update_guild).delete(delete_guild))
+        .route("/guilds/{id}/card", get(server_card))
+        .route("/guilds/{id}/join", post(join_from_tag))
         .route("/guilds/{id}/channels", post(create_channel).patch(reorder_channels))
         .route("/channels/{id}", patch(update_channel).delete(delete_channel))
         .route(
@@ -158,8 +161,105 @@ async fn update_guild(
         }
         store::guilds::set_owner(&state.db, id.0, owner.0).await?;
     }
+    if req.description.is_some() || req.traits.is_some() || req.tag_join.is_some() {
+        ctx.require(Permissions::MANAGE_GUILD, "change this community's settings")?;
+        let description = req.description.as_deref().map(card_description).transpose()?;
+        let traits = req.traits.as_deref().map(card_traits).transpose()?;
+        let db = &state.db;
+        store::guilds::update_profile(db, id.0, description.as_deref(), traits.as_deref(), req.tag_join).await?;
+    }
     guilds::broadcast(&state, id.0).await?;
     Ok(Json(guilds::guild_for(&state, id.0, auth.user_id).await?))
+}
+
+fn card_description(input: &str) -> AppResult<String> {
+    let text = input.replace("\r\n", "\n").trim().to_string();
+    if text.chars().count() > GUILD_DESCRIPTION_MAX || text.chars().any(|c| c.is_control() && c != '\n') {
+        return Err(AppError::BadRequest(format!(
+            "Keep the description to {GUILD_DESCRIPTION_MAX} characters."
+        )));
+    }
+    Ok(text)
+}
+
+fn card_traits(input: &[String]) -> AppResult<Vec<String>> {
+    let traits: Vec<String> = input
+        .iter()
+        .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|t| !t.is_empty())
+        .collect();
+    let too_long = |t: &String| t.chars().count() > GUILD_TRAIT_LEN_MAX || t.chars().any(char::is_control);
+    if traits.len() > GUILD_TRAITS_MAX || traits.iter().any(too_long) {
+        return Err(AppError::BadRequest(format!(
+            "Use up to {GUILD_TRAITS_MAX} traits of {GUILD_TRAIT_LEN_MAX} characters each."
+        )));
+    }
+    Ok(traits)
+}
+
+/// The card behind a server tag. Members can always see it; others only
+/// while somebody is showing the tag.
+async fn server_card(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<Snowflake>,
+) -> AppResult<Json<ServerCard>> {
+    let me = auth.user_id;
+    state.limiter.check(&format!("card:{me}"), Limit::INVITE_PER_USER)?;
+    let guild = store::guilds::get(&state.db, id.0).await?.ok_or(AppError::NotFound)?;
+    let member = store::guilds::member(&state.db, id.0, me).await?.is_some();
+    let worn = store::guilds::tag_is_worn(&state.db, id.0).await?;
+    if !member && !worn {
+        return Err(AppError::NotFound);
+    }
+    let prefs = store::guilds::member_presence_prefs(&state.db, id.0).await?;
+    let online = prefs
+        .iter()
+        .filter(|(user, pref)| {
+            let connected = state.hub.is_online(*user, crate::presence::GRACE);
+            !matches!(crate::presence::visible(connected, *pref), Presence::Offline)
+        })
+        .count();
+    let banned = store::guilds::is_banned(&state.db, id.0, me).await?;
+    Ok(Json(ServerCard {
+        id,
+        icon_url: guild.icon_key.as_deref().map(crate::media::url),
+        banner_url: guild.banner_key.as_deref().map(crate::media::url),
+        banner_color: guild.banner_color,
+        banner_color2: guild.banner_color2,
+        name: guild.name,
+        description: guild.description,
+        traits: guild.traits,
+        tag: store::guilds::tags(&state.db, id.0).await?.into_iter().find(|t| t.enabled),
+        member_count: prefs.len() as u32,
+        online_count: online as u32,
+        created_at: store::guilds::created_at(&state.db, id.0).await?,
+        member,
+        joinable: !member && !banned && worn && guild.tag_join,
+    }))
+}
+
+/// Join without an invite, if the community allows it from its tag.
+async fn join_from_tag(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<Snowflake>,
+) -> AppResult<Json<Guild>> {
+    let me = auth.user_id;
+    state.limiter.check(&format!("invite:{me}"), Limit::INVITE_PER_USER)?;
+    let guild = store::guilds::get(&state.db, id.0).await?.ok_or(AppError::NotFound)?;
+    if store::guilds::member(&state.db, id.0, me).await?.is_some() {
+        return Ok(Json(guilds::guild_for(&state, id.0, me).await?));
+    }
+    if !guild.tag_join || !store::guilds::tag_is_worn(&state.db, id.0).await? {
+        return Err(AppError::coded(
+            StatusCode::FORBIDDEN,
+            "invite_only",
+            "You need an invite to join this community.",
+        ));
+    }
+    check_can_join(&state, id.0, me).await?;
+    add_and_announce(&state, id.0, me).await
 }
 
 async fn delete_guild(
@@ -1152,6 +1252,19 @@ async fn join_invite(
     if store::guilds::member(&state.db, gid, me).await?.is_some() {
         return Ok(Json(guilds::guild_for(&state, gid, me).await?));
     }
+    check_can_join(&state, gid, me).await?;
+    if !store::guilds::use_invite(&state.db, &code, now_ms()).await? {
+        return Err(AppError::coded(
+            StatusCode::NOT_FOUND,
+            "invite_invalid",
+            "That invite is invalid or has expired.",
+        ));
+    }
+    add_and_announce(&state, gid, me).await
+}
+
+/// Not banned, and not in too many communities already.
+async fn check_can_join(state: &AppState, gid: i64, me: i64) -> AppResult<()> {
     if store::guilds::is_banned(&state.db, gid, me).await? {
         return Err(AppError::coded(
             StatusCode::FORBIDDEN,
@@ -1165,24 +1278,21 @@ async fn join_invite(
             format!("You can be in up to {MAX_GUILDS_PER_USER} communities."),
         ));
     }
-    if !store::guilds::use_invite(&state.db, &code, now_ms()).await? {
-        return Err(AppError::coded(
-            StatusCode::NOT_FOUND,
-            "invite_invalid",
-            "That invite is invalid or has expired.",
-        ));
-    }
+    Ok(())
+}
+
+async fn add_and_announce(state: &AppState, gid: i64, me: i64) -> AppResult<Json<Guild>> {
     match store::guilds::add_member(&state.db, gid, me, now_ms()).await {
         Ok(()) => {}
         // Joined from two devices at once: they're in either way.
         Err(e) if store::is_unique_violation(&e) => {}
         Err(e) => return Err(e.into()),
     }
-    guilds::announce_member(&state, gid, me).await?;
-    guilds::broadcast(&state, gid).await?;
+    guilds::announce_member(state, gid, me).await?;
+    guilds::broadcast(state, gid).await?;
     // Fellow members now see each other's status, both ways.
-    crate::presence::announce_logged(&state, me).await;
-    let presences = crate::presence::visible_to(&state, me).await?;
+    crate::presence::announce_logged(state, me).await;
+    let presences = crate::presence::visible_to(state, me).await?;
     let members: HashSet<i64> = store::guilds::member_ids(&state.db, gid).await?.into_iter().collect();
     for p in presences.into_iter().filter(|p| members.contains(&p.user_id.0)) {
         state.hub.dispatch(
@@ -1195,7 +1305,7 @@ async fn join_invite(
         );
     }
     tracing::info!(guild_id = gid, user_id = me, "member joined");
-    Ok(Json(guilds::guild_for(&state, gid, me).await?))
+    Ok(Json(guilds::guild_for(state, gid, me).await?))
 }
 
 /// What a browser shows for a shared invite link. Says nothing about the

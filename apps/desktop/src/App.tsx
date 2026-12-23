@@ -12,6 +12,7 @@ import { ServerRail } from "./components/layout/ServerRail";
 import { SettingsModal } from "./components/settings/SettingsModal";
 import { EchoMark } from "./components/ui/Logo";
 import { Toaster } from "./components/ui/Toaster";
+import { ServerCardHost } from "./components/guild/ServerCardDialog";
 import { useAuth } from "./stores/auth";
 import { useConnection } from "./stores/connection";
 import { setLiveSelf, useLive } from "./stores/live";
@@ -111,6 +112,7 @@ export default function App() {
         </div>
       )}
       <SettingsModal />
+      <ServerCardHost />
       <Toaster />
     </div>
   );

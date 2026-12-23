@@ -1,6 +1,7 @@
 import clsx from "clsx";
-import { useId } from "react";
+import { useId, type CSSProperties } from "react";
 import { Music } from "lucide-react";
+import { useLive } from "../../stores/live";
 import { PRESENCE_LABEL, useCustomStatus, usePresence, useStatusLine, type Shown } from "../../stores/presence";
 import { parseCustom } from "../../lib/emoji";
 import { Avatar } from "../ui/Avatar";
@@ -63,6 +64,9 @@ const BADGE_PAD = 1.5;
 const BADGE_OVERHANG = 1;
 /** Clear gap between the badge and the avatar's cut-out edge, in px. */
 const CUT_GAP = 1;
+/** The typing pill is this many times as wide as it is tall, and pokes out a little further. */
+const TYPING_ASPECT = 2.1;
+const TYPING_OVERHANG = 3;
 
 /** A status icon for the bottom-right corner of an avatar (parent must be `relative`). */
 export function StatusBadge({
@@ -91,6 +95,49 @@ export function StatusBadge({
   );
 }
 
+const STATUS_COLOR: Record<string, string> = {
+  online: "var(--ok)",
+  idle: "var(--idle)",
+  dnd: "var(--dnd)",
+};
+
+/**
+ * The pill that the status icon stretches into while someone types. It's always
+ * there, lying invisibly over the icon, so it can grow out of it and shrink back.
+ */
+function TypingBadge({ status, typing, icon }: { status: Shown; typing: boolean; icon: number }) {
+  const height = typing ? icon + 2 : icon;
+  const dot = Math.max(2.5, (icon + 2) * 0.32);
+  return (
+    <span
+      role={typing ? "img" : undefined}
+      aria-label={typing ? "Typing" : undefined}
+      aria-hidden={!typing}
+      title={typing ? "Typing…" : undefined}
+      className={clsx(
+        "typing-pill absolute flex items-center justify-center overflow-hidden rounded-full",
+        !typing && "pointer-events-none opacity-0",
+      )}
+      style={{
+        right: typing ? -TYPING_OVERHANG : BADGE_PAD - BADGE_OVERHANG,
+        bottom: BADGE_PAD - BADGE_OVERHANG,
+        width: typing ? height * TYPING_ASPECT : height,
+        height,
+        gap: dot * 0.45,
+        backgroundColor: STATUS_COLOR[status] ?? "var(--offline)",
+      }}
+    >
+      {[0, 1, 2].map((i) => (
+        <span
+          key={i}
+          className={clsx("shrink-0 rounded-full bg-white", typing && "typing-dot")}
+          style={{ width: dot, height: dot, animationDelay: `${i * 160}ms` }}
+        />
+      ))}
+    </span>
+  );
+}
+
 /**
  * An avatar with the person's live status in its corner. The avatar is cut
  * out around the icon rather than ringed in a solid colour, so it looks right
@@ -103,6 +150,7 @@ export function PresenceAvatar({
   hideStatus,
   label,
   status: override,
+  typingIn,
   className,
 }: {
   user: { id: string; username: string; display_name: string | null; avatar_url?: string | null; deleted?: boolean };
@@ -112,8 +160,12 @@ export function PresenceAvatar({
   label?: string;
   /** Show this instead of the live status (e.g. a profile fetched before the gateway synced). */
   status?: Shown;
+  /** A channel or DM: while they're typing there, the badge turns into moving dots. */
+  typingIn?: string;
   className?: string;
 }) {
+  // The store drops an indicator by replacing `typing`, so this re-runs when it expires.
+  const typing = useLive((s) => !!typingIn && (s.typing[typingIn]?.[user.id] ?? 0) > Date.now());
   const live = usePresence(user.id);
   const status = override ?? live;
   const icon = Math.max(8, Math.round(size * 0.27));
@@ -123,13 +175,30 @@ export function PresenceAvatar({
   // inside the avatar's bottom-right corner.
   const centre = size + BADGE_OVERHANG - (icon + 2 * BADGE_PAD) / 2;
   const radius = (icon + 2 * BADGE_PAD) / 2 + CUT_GAP;
-  const cut = `radial-gradient(circle ${radius}px at ${centre}px ${centre}px, transparent ${radius - 0.5}px, #000 ${radius}px)`;
+  // The cut-out is a circle round the icon, or an oval round the typing pill.
+  // Its shape lives in CSS variables so it can animate between the two.
+  const pill = icon + 2;
+  const hole = typing
+    ? {
+        x: size + TYPING_OVERHANG - (pill * TYPING_ASPECT) / 2,
+        y: size + BADGE_OVERHANG - BADGE_PAD - pill / 2,
+        rx: (pill * TYPING_ASPECT) / 2 + CUT_GAP + 0.5,
+        ry: pill / 2 + CUT_GAP + 0.5,
+      }
+    : { x: centre, y: centre, rx: radius, ry: radius };
+  const vars = {
+    "--cut-x": `${hole.x}px`,
+    "--cut-y": `${hole.y}px`,
+    "--cut-rx": `${hole.rx}px`,
+    "--cut-ry": `${hole.ry}px`,
+  } as CSSProperties;
   return (
     <span className="relative inline-flex shrink-0">
-      <span className="inline-flex" style={{ WebkitMaskImage: cut, maskImage: cut }}>
+      <span className="avatar-cut inline-flex" style={vars}>
         <Avatar user={user} size={size} className={className} />
       </span>
-      <StatusBadge status={status} size={icon} label={label} />
+      <StatusBadge status={status} size={icon} label={label} className={clsx("status-swap", typing && "status-hidden")} />
+      {typingIn && <TypingBadge status={status} typing={typing} icon={icon} />}
     </span>
   );
 }

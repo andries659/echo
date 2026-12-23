@@ -1,5 +1,19 @@
 import clsx from "clsx";
-import { Search, Clock, Sticker as StickerIcon } from "lucide-react";
+import {
+  Car,
+  Clock,
+  Flag,
+  Hand,
+  Heart,
+  Lightbulb,
+  PawPrint,
+  Pizza,
+  Search,
+  Smile,
+  Sticker as StickerIcon,
+  Trophy,
+  type LucideIcon,
+} from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -20,6 +34,20 @@ import { mediaSrc } from "../../lib/ipc";
 import { useCoarse } from "../../lib/media";
 import type { GuildEmoji, GuildSticker } from "../../lib/types";
 import { useLive } from "../../stores/live";
+import { GuildIcon } from "../guild/GuildIcon";
+
+/** The category bar's icon for each group in `GROUPS`. */
+const GROUP_ICONS: Record<number, LucideIcon> = {
+  0: Smile,
+  1: Hand,
+  3: PawPrint,
+  4: Pizza,
+  5: Car,
+  6: Trophy,
+  7: Lightbulb,
+  8: Heart,
+  9: Flag,
+};
 
 const W = 352;
 const H = 400;
@@ -245,14 +273,17 @@ export function EmojiPicker({
               {recents.length > 0 && <TabButton label="Recent" onClick={() => jump("recent")}><Clock className="size-4" /></TabButton>}
               {emojiGroups.map((g) => (
                 <TabButton key={g.id} label={`${g.name} emoji`} onClick={() => jump(`custom-${g.id}`)}>
-                  <CustomImage emoji={(g.emojis ?? [])[0]} className="size-5" />
+                  <GuildIcon guild={g} size={20} className="rounded-md" />
                 </TabButton>
               ))}
-              {GROUPS.map((g) => (
-                <TabButton key={g.id} label={g.label} onClick={() => jump(`g${g.id}`)}>
-                  <span className="text-base">{g.icon}</span>
-                </TabButton>
-              ))}
+              {GROUPS.map((g) => {
+                const Icon = GROUP_ICONS[g.id];
+                return (
+                  <TabButton key={g.id} label={g.label} onClick={() => jump(`g${g.id}`)}>
+                    <Icon className="size-4" />
+                  </TabButton>
+                );
+              })}
             </div>
           )}
 
@@ -295,7 +326,12 @@ export function EmojiPicker({
                   </Section>
                 )}
                 {emojiGroups.map((g) => (
-                  <Section key={g.id} id={`custom-${g.id}`} title={g.name}>
+                  <Section
+                    key={g.id}
+                    id={`custom-${g.id}`}
+                    title={g.name}
+                    icon={<GuildIcon guild={g} size={16} className="rounded" />}
+                  >
                     {(g.emojis ?? []).map((e) => (
                       <CustomButton key={e.id} emoji={e} onPick={pickCustom} />
                     ))}
@@ -318,10 +354,23 @@ export function EmojiPicker({
   );
 }
 
-function Section({ id, title, children }: { id: string; title: string; children: React.ReactNode }) {
+function Section({
+  id,
+  title,
+  icon,
+  children,
+}: {
+  id: string;
+  title: string;
+  icon?: React.ReactNode;
+  children: React.ReactNode;
+}) {
   return (
     <section data-section={id} className="[contain-intrinsic-size:auto_200px] [content-visibility:auto]">
-      <h3 className="px-1 pt-2 pb-1 text-xs font-semibold text-faint">{title}</h3>
+      <h3 className="flex items-center gap-1.5 px-1 pt-2 pb-1 text-xs font-semibold text-faint">
+        {icon}
+        {title}
+      </h3>
       <div className="grid grid-cols-8 gap-0.5">{children}</div>
     </section>
   );

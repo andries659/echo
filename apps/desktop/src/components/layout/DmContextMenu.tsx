@@ -99,7 +99,10 @@ export function DmContextMenu({ dm, at, onDone }: { dm: DmChannel; at: { x: numb
       {showMenu && <ContextMenu at={at} label={name} items={items()} onClose={closeMenu} />}
       {dialog === "profile" && (
         <Dialog title={name} onClose={closeDialog} width={380}>
-          <ProfileCard userId={user.id} onAction={closeDialog} flat />
+          {/* Cancel the dialog's padding so the banner runs edge to edge. */}
+          <div className="-mx-5 -mb-5">
+            <ProfileCard userId={user.id} onAction={closeDialog} />
+          </div>
         </Dialog>
       )}
       {dialog === "remove" && (

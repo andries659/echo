@@ -118,6 +118,7 @@ function topColored(guild: Guild, m: GuildMember): Role | undefined {
 
 function MemberRow({ guild, m, faded }: { guild: Guild; m: GuildMember; faded: boolean }) {
   const user = useLive((s) => s.users[m.user.id]) ?? m.user;
+  const channelId = useLive((s) => (s.view.kind === "channel" ? s.view.channelId : undefined));
   const nameStyle = roleNameStyle(topColored(guild, m));
   return (
     <li>
@@ -126,7 +127,7 @@ function MemberRow({ guild, m, faded }: { guild: Guild; m: GuildMember; faded: b
         guildId={guild.id}
         className={`flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-hover/60 ${faded ? "opacity-50 hover:opacity-100" : ""}`}
       >
-        <PresenceAvatar user={user} size={32} />
+        <PresenceAvatar user={user} size={32} typingIn={channelId} />
         <span className="min-w-0 flex-1 leading-tight">
           <span className="flex items-center gap-1">
             <span className="truncate text-[0.9375rem] font-medium" style={nameStyle}>

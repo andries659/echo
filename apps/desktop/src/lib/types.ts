@@ -394,6 +394,9 @@ export interface EmojiGuild {
 }
 
 export interface Guild {
+  description?: string | null;
+  traits?: string[];
+  tag_join?: boolean;
   id: string;
   name: string;
   icon_url: string | null;
@@ -583,4 +586,22 @@ export interface NotificationSettings {
   sounds: boolean;
   previews: boolean;
   overrides: NotificationOverride[];
+}
+
+/** What pressing a server tag shows. */
+export interface ServerCard {
+  id: string;
+  name: string;
+  icon_url?: string | null;
+  banner_url?: string | null;
+  banner_color?: number | null;
+  banner_color2?: number | null;
+  description?: string | null;
+  traits: string[];
+  tag?: GuildTag | null;
+  member_count: number;
+  online_count: number;
+  created_at: number;
+  member: boolean;
+  joinable: boolean;
 }

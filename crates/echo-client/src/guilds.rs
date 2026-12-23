@@ -30,6 +30,14 @@ impl SessionManager {
         self.authed_json(Method::PATCH, &format!("guilds/{id}"), Some(req)).await
     }
 
+    pub async fn server_card(&self, id: Snowflake) -> Result<ServerCard, ClientError> {
+        self.authed_json(Method::GET, &format!("guilds/{id}/card"), NO_BODY).await
+    }
+
+    pub async fn join_from_tag(&self, id: Snowflake) -> Result<Guild, ClientError> {
+        self.authed_json(Method::POST, &format!("guilds/{id}/join"), NO_BODY).await
+    }
+
     pub async fn delete_guild(&self, id: Snowflake) -> Result<(), ClientError> {
         self.authed_empty(Method::DELETE, &format!("guilds/{id}"), NO_BODY).await
     }

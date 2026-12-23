@@ -178,6 +178,8 @@ pub fn run() {
             guild_commands::guild_create,
             guild_commands::guild_template,
             guild_commands::guild_update,
+            guild_commands::guild_card,
+            guild_commands::guild_join_from_tag,
             guild_commands::guild_delete,
             guild_commands::guild_leave,
             guild_commands::guild_icon_upload,

@@ -5,6 +5,7 @@ import { roleColor, topIcon } from "../../lib/permissions";
 import type { PublicUser, Role } from "../../lib/types";
 import { useLive } from "../../stores/live";
 import { TagBadge } from "./TagBadge";
+import { useServerCard } from "../../stores/serverCard";
 import { useMe } from "../../stores/auth";
 
 /** A role's icon, a picture or an emoji, sized to sit beside text. Draws nothing if the role has none. */
@@ -66,14 +67,24 @@ export function UserTagChip({ user, className }: { user: Pick<PublicUser, "id" |
   const tag = me?.id === user.id ? me.tag : (live ?? user).tag;
   if (!tag) return null;
   const color = roleColor(tag.color ?? null);
+  // A span, not a button: the chip often sits inside a row that is one already.
+  const show = (e: React.SyntheticEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    useServerCard.getState().open(tag.guild_id);
+  };
   return (
     <span
       className={clsx(
-        "inline-flex max-w-24 shrink-0 items-center gap-1 rounded px-1.5 py-px text-[0.6875rem] font-semibold leading-4",
+        "inline-flex max-w-24 shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-px text-[0.6875rem] font-semibold leading-4",
         className,
       )}
       style={color ? { color, backgroundColor: `${color}26` } : { backgroundColor: "var(--hover)" }}
-      title={tag.name}
+      title={`About the ${tag.name} server`}
+      role="button"
+      tabIndex={0}
+      onClick={show}
+      onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && show(e)}
     >
       <TagBadge badge={tag.badge} className="size-3 shrink-0" />
       <span className="truncate">{tag.name}</span>

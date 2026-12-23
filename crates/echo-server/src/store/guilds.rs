@@ -23,11 +23,15 @@ pub struct GuildRow {
     pub banner_key: Option<String>,
     pub banner_color: Option<u32>,
     pub banner_color2: Option<u32>,
+    pub description: Option<String>,
+    pub traits: Vec<String>,
+    pub tag_join: bool,
 }
 
 pub async fn get(db: &Db, id: i64) -> Result<Option<GuildRow>, sqlx::Error> {
     let r = sqlx::query(
-        "SELECT id, owner_id, name, icon_key, banner_key, banner_color, banner_color2 FROM guilds WHERE id = $1",
+        "SELECT id, owner_id, name, icon_key, banner_key, banner_color, banner_color2, \
+         description, traits, tag_join FROM guilds WHERE id = $1",
     )
     .bind(id)
     .fetch_optional(&db.pool)
@@ -45,6 +49,12 @@ pub async fn get(db: &Db, id: i64) -> Result<Option<GuildRow>, sqlx::Error> {
             banner_color: color,
             // A gradient needs a first colour.
             banner_color2: color2.filter(|c| *c > 0 && color.is_some()).map(|c| c as u32),
+            description: r.try_get("description")?,
+            traits: r
+                .try_get::<Option<String>, _>("traits")?
+                .map(|t| t.lines().map(str::to_string).collect())
+                .unwrap_or_default(),
+            tag_join: r.try_get::<i64, _>("tag_join")? != 0,
         })
     })
     .transpose()
@@ -120,6 +130,69 @@ pub async fn update_name(db: &Db, id: i64, name: &str) -> Result<(), sqlx::Error
         .execute(&db.pool)
         .await?;
     Ok(())
+}
+
+/// Change whichever parts of the server card are given.
+pub async fn update_profile(
+    db: &Db,
+    id: i64,
+    description: Option<&str>,
+    traits: Option<&[String]>,
+    tag_join: Option<bool>,
+) -> Result<(), sqlx::Error> {
+    if let Some(d) = description {
+        sqlx::query("UPDATE guilds SET description = $1 WHERE id = $2")
+            .bind((!d.is_empty()).then_some(d))
+            .bind(id)
+            .execute(&db.pool)
+            .await?;
+    }
+    if let Some(t) = traits {
+        sqlx::query("UPDATE guilds SET traits = $1 WHERE id = $2")
+            .bind((!t.is_empty()).then(|| t.join("\n")))
+            .bind(id)
+            .execute(&db.pool)
+            .await?;
+    }
+    if let Some(on) = tag_join {
+        sqlx::query("UPDATE guilds SET tag_join = $1 WHERE id = $2")
+            .bind(i64::from(on))
+            .bind(id)
+            .execute(&db.pool)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Does anyone currently show one of this community's tags?
+pub async fn tag_is_worn(db: &Db, guild: i64) -> Result<bool, sqlx::Error> {
+    let r = sqlx::query(
+        "SELECT m.user_id FROM guild_members m JOIN guild_tags t ON t.id = m.tag_id \
+         WHERE t.guild_id = $1 AND t.enabled = 1 LIMIT 1",
+    )
+    .bind(guild)
+    .fetch_optional(&db.pool)
+    .await?;
+    Ok(r.is_some())
+}
+
+/// Each member's id and chosen presence, for counting who's online.
+pub async fn member_presence_prefs(db: &Db, guild: i64) -> Result<Vec<(i64, i64)>, sqlx::Error> {
+    let rows = sqlx::query(
+        "SELECT u.id, u.presence_pref FROM guild_members m JOIN users u ON u.id = m.user_id WHERE m.guild_id = $1",
+    )
+    .bind(guild)
+    .fetch_all(&db.pool)
+    .await?;
+    rows.iter().map(|r| Ok((r.try_get("id")?, r.try_get("presence_pref")?))).collect()
+}
+
+pub async fn created_at(db: &Db, guild: i64) -> Result<i64, sqlx::Error> {
+    sqlx::query("SELECT created_at FROM guilds WHERE id = $1")
+        .bind(guild)
+        .fetch_one(&db.pool)
+        .await?
+        .try_get("created_at")
 }
 
 pub async fn set_owner(db: &Db, id: i64, owner: i64) -> Result<(), sqlx::Error> {

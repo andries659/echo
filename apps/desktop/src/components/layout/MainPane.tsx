@@ -81,7 +81,7 @@ export function MainPane() {
           narrow ? (
             // No side panel on a phone: the name opens their profile.
             <ProfileTrigger userId={dm.recipient.id} className="flex min-w-0 items-center gap-2 rounded-md">
-              <PresenceAvatar user={dm.recipient} size={28} />
+              <PresenceAvatar user={dm.recipient} size={28} typingIn={dm.id} />
               <h1 className="truncate font-display text-[1.0625rem] font-semibold tracking-tight">
                 {nameOf(dm.recipient)}
               </h1>

@@ -169,7 +169,7 @@ function HomeNav() {
                         : "text-muted hover:bg-hover/60 hover:text-fg",
                   )}
                 >
-                  <PresenceAvatar user={d.recipient} size={32} />
+                  <PresenceAvatar user={d.recipient} size={32} typingIn={d.id} />
                   <span className="min-w-0 flex-1 leading-tight">
                     <span className="flex items-center gap-1">
                       <span className={clsx("truncate text-[0.9375rem]", unread ? "font-semibold" : "font-medium")}>

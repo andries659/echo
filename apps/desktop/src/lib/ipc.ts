@@ -4,6 +4,7 @@
 import { convertFileSrc, invoke, type InvokeArgs, type InvokeOptions } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  ServerCard,
   AppInfo,
   AuthStatus,
   SpotifyStatus,
@@ -207,7 +208,12 @@ export const api = {
   createFromTemplate: (code: string) => call<Guild>("guild_template", { req: { code, create: true } }),
   applyTemplate: (guildId: string, code: string) => call<Guild>("guild_template", { req: { code, guild_id: guildId } }),
   createGuild: (name: string) => call<Guild>("guild_create", { req: { name } }),
-  updateGuild: (guild_id: string, fields: { name?: string; owner_id?: string }) =>
+  serverCard: (guild_id: string) => call<ServerCard>("guild_card", { req: { guild_id } }),
+  joinFromTag: (guild_id: string) => call<Guild>("guild_join_from_tag", { req: { guild_id } }),
+  updateGuild: (
+    guild_id: string,
+    fields: { name?: string; owner_id?: string; description?: string; traits?: string[]; tag_join?: boolean },
+  ) =>
     call<Guild>("guild_update", { req: { guild_id, ...fields } }),
   deleteGuild: (guild_id: string) => call<void>("guild_delete", { req: { guild_id } }),
   leaveGuild: (guild_id: string) => call<void>("guild_leave", { req: { guild_id } }),

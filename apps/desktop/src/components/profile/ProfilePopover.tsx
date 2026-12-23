@@ -5,7 +5,9 @@ import { createPortal } from "react-dom";
 import { api, IpcError } from "../../lib/ipc";
 import { roleFill } from "../../lib/permissions";
 import type { UserProfile } from "../../lib/types";
+import { GuildIcon } from "../guild/GuildIcon";
 import { RoleIcon, UserTagChip } from "../guild/RoleIcon";
+import { EchoMark } from "../ui/Logo";
 import { useMe } from "../../stores/auth";
 import { nameOf, useLive } from "../../stores/live";
 import { PRESENCE_LABEL, useActivity, usePresence } from "../../stores/presence";
@@ -17,7 +19,13 @@ import { Button } from "../ui/Field";
 import { Sheet } from "../ui/Sheet";
 import { useNarrow } from "../../lib/media";
 
-const joined = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "long", day: "numeric" });
+const MONTHS = ["Jan.", "Feb.", "Mar.", "Apr.", "May", "Jun.", "Jul.", "Aug.", "Sep.", "Oct.", "Nov.", "Dec."];
+
+/** "27 Nov. 2026" */
+function shortDate(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+}
 
 /** Wraps content so clicking it opens that user's profile card. */
 export function ProfileTrigger({
@@ -256,8 +264,28 @@ export function ProfileCard({
         )}
         <div className="mt-3 border-t border-line pt-3">
           <p className="text-xs font-semibold text-faint">Member since</p>
-          <p className="text-sm">{joined.format(profile.created_at)}</p>
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            <span className="flex items-center gap-1.5" title="Joined Echo">
+              <EchoMark className="size-4 shrink-0 text-accent" />
+              <span className="sr-only">Joined Echo</span>
+              {shortDate(profile.created_at)}
+            </span>
+            {guild && member && (
+              <span className="flex items-center gap-1.5" title={`Joined ${guild.name}`}>
+                <GuildIcon guild={guild} size={16} className="rounded-full" />
+                <span className="sr-only">Joined {guild.name}</span>
+                {shortDate(member.joined_at)}
+              </span>
+            )}
+          </div>
         </div>
+
+        {rel === "friend" && liveRel && !user.deleted && (
+          <div className="mt-3">
+            <p className="text-xs font-semibold text-faint">Friends since</p>
+            <p className="text-sm">{shortDate(liveRel.since)}</p>
+          </div>
+        )}
 
         {!isMe && !user.deleted && (
           <div className="mt-4 flex flex-wrap gap-2">

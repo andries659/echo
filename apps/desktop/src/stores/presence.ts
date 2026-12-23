@@ -1,4 +1,3 @@
-import { parseCustom } from "../lib/emoji";
 import type { Presence, PresenceStatus } from "../lib/types";
 import { useMe } from "./auth";
 import { useLive } from "./live";
@@ -95,14 +94,6 @@ export function useStatusLine(user: Parameters<typeof useCustomStatus>[0]): Stat
   const song = activity && !user.deleted ? [activity.title, activity.subtitle].filter(Boolean).join(" · ") : null;
   if (!song && !custom) return null;
   return { activity: song ? activity : null, song, emoji: custom?.emoji ?? null, status: custom?.text ?? null };
-}
-
-/** The same line as plain text, for places that can't draw a community emoji. */
-export function statusLineText(line: StatusLine | null): string | null {
-  if (!line) return null;
-  const custom = line.emoji ? parseCustom(line.emoji) : null;
-  const status = [custom ? `:${custom.name}:` : line.emoji, line.status].filter(Boolean).join(" ");
-  return [line.song, status].filter(Boolean).join(" · ") || null;
 }
 
 export const PRESENCE_LABEL: Record<Shown, string> = {

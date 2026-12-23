@@ -824,18 +824,14 @@ function TypingLine({ channelId }: { channelId: string }) {
     <div aria-live="polite" className="h-6 px-4 text-xs text-muted">
       {names.length > 0 && (
         <span className="flex items-center gap-1.5">
-          <span aria-hidden className="flex gap-0.5">
-            {[0, 1, 2].map((i) => (
-              <span
-                key={i}
-                className="size-1 animate-bounce rounded-full bg-muted"
-                style={{ animationDelay: `${i * 120}ms` }}
-              />
-            ))}
-          </span>
           <span>
             <span className="font-semibold text-fg">{names.join(", ")}</span> {names.length === 1 ? "is" : "are"}{" "}
-            typing…
+            typing
+            <span aria-hidden className="ml-1 inline-flex gap-0.5">
+              {[0, 1, 2].map((i) => (
+                <span key={i} className="typing-dot size-1 rounded-full bg-muted" style={{ animationDelay: `${i * 160}ms` }} />
+              ))}
+            </span>
           </span>
         </span>
       )}

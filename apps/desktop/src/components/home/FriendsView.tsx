@@ -5,9 +5,9 @@ import { splitError } from "../../lib/formErrors";
 import { api, IpcError } from "../../lib/ipc";
 import type { Relationship } from "../../lib/types";
 import { nameOf, relationshipsOf, useLive } from "../../stores/live";
-import { statusLineText, useStatusLine } from "../../stores/presence";
+import { useStatusLine } from "../../stores/presence";
 import { toast } from "../../stores/toast";
-import { PresenceAvatar } from "../presence/StatusIcon";
+import { CustomStatus, PresenceAvatar } from "../presence/StatusIcon";
 import { Button } from "../ui/Field";
 import { IconButton } from "../ui/IconButton";
 import { ProfileTrigger } from "../profile/ProfilePopover";
@@ -120,7 +120,7 @@ function FriendRow({ rel }: { rel: Relationship }) {
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<"remove" | "block" | null>(null);
   const u = rel.user;
-  const custom = statusLineText(useStatusLine(u));
+  const hasStatus = useStatusLine(u) !== null;
 
   const run = async (f: () => Promise<unknown>, done?: string) => {
     setBusy(true);
@@ -136,7 +136,7 @@ function FriendRow({ rel }: { rel: Relationship }) {
   };
 
   const subtitle = {
-    friend: custom ?? `@${u.username}`,
+    friend: hasStatus ? <CustomStatus user={u} /> : `@${u.username}`,
     incoming: "Wants to be your friend",
     outgoing: "Request sent",
     blocked: `@${u.username}`,

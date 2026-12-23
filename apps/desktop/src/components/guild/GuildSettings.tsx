@@ -220,6 +220,61 @@ function Heading({ title, children }: { title: string; children?: React.ReactNod
 
 // ───────────────────────────── overview ─────────────────────────────
 
+/** What the card behind the server tag says. */
+function ServerProfileEditor({ guild }: { guild: Guild }) {
+  const [description, setDescription] = useState(guild.description ?? "");
+  const [traits, setTraits] = useState((guild.traits ?? []).join("\n"));
+  const [tagJoin, setTagJoin] = useState(guild.tag_join ?? false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const list = traits.split("\n").map((t) => t.trim()).filter(Boolean);
+      useLive
+        .getState()
+        .putGuild(await api.updateGuild(guild.id, { description, traits: list, tag_join: tagJoin }));
+      toast.success("Server profile saved.");
+    } catch (err) {
+      setError(errText(err));
+    }
+    setBusy(false);
+  };
+
+  const box = "mt-1 w-full rounded-lg bg-rail px-3 py-2 text-sm ring-1 ring-line focus:ring-2 focus:ring-accent";
+  return (
+    <form onSubmit={save} className="mt-7 border-t border-line pt-6">
+      <h3 className="text-[0.9375rem] font-semibold">Server profile</h3>
+      <p className="mt-0.5 text-sm text-muted">Shown when someone presses your server tag.</p>
+      <label className="mt-4 block text-sm font-medium">
+        Description
+        <textarea value={description} onChange={(e) => setDescription(e.target.value)} maxLength={300} rows={4} className={box} />
+      </label>
+      <label className="mt-3 block text-sm font-medium">
+        Traits (one per line, up to 5)
+        <textarea
+          value={traits}
+          onChange={(e) => setTraits(e.target.value)}
+          rows={5}
+          placeholder={"🎉 Modded Among Us\n💬 Community"}
+          className={box}
+        />
+      </label>
+      <label className="mt-3 flex items-start gap-2 text-sm">
+        <input type="checkbox" checked={tagJoin} onChange={(e) => setTagJoin(e.target.checked)} className="mt-1" />
+        <span>Let anyone who sees the tag join without an invite. Banned people still can't.</span>
+      </label>
+      <FormError message={error} />
+      <Button type="submit" busy={busy} className="mt-3">
+        Save profile
+      </Button>
+    </form>
+  );
+}
+
 function OverviewSection({ guild, owner, onGone }: { guild: Guild; owner: boolean; onGone: () => void }) {
   const me = useMe();
   const canEdit = has(guild.permissions, "MANAGE_GUILD");
@@ -391,6 +446,8 @@ function OverviewSection({ guild, owner, onGone }: { guild: Guild; owner: boolea
       <div className="mt-4">
         <FormError message={error} />
       </div>
+
+      {canEdit && <ServerProfileEditor key={guild.id} guild={guild} />}
 
       {owner && (
         <div className="mt-10 flex flex-col gap-6 border-t border-line pt-6">

@@ -88,6 +88,9 @@ pub struct GuildUpdateArgs {
     guild_id: Snowflake,
     name: Option<String>,
     owner_id: Option<Snowflake>,
+    description: Option<String>,
+    traits: Option<Vec<String>>,
+    tag_join: Option<bool>,
 }
 
 #[tauri::command]
@@ -99,13 +102,32 @@ pub async fn guild_update(
         Some(n) => Some(validate::guild_name(&n).map_err(validation)?),
         None => None,
     };
-    let body = UpdateGuildRequest { name, owner_id: req.owner_id };
+    let body = UpdateGuildRequest {
+        name,
+        owner_id: req.owner_id,
+        description: req.description,
+        traits: req.traits,
+        tag_join: req.tag_join,
+    };
     Ok(state.auth.manager().await.update_guild(req.guild_id, &body).await?)
 }
 
 #[derive(Deserialize)]
 pub struct GuildArgs {
     guild_id: Snowflake,
+}
+
+#[tauri::command]
+pub async fn guild_card(
+    state: State<'_, DesktopState>,
+    req: GuildArgs,
+) -> IpcResult<echo_shared::api::ServerCard> {
+    Ok(state.auth.manager().await.server_card(req.guild_id).await?)
+}
+
+#[tauri::command]
+pub async fn guild_join_from_tag(state: State<'_, DesktopState>, req: GuildArgs) -> IpcResult<Guild> {
+    Ok(state.auth.manager().await.join_from_tag(req.guild_id).await?)
 }
 
 #[tauri::command]

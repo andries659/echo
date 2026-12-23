@@ -331,3 +331,88 @@ body {
     background-color: color-mix(in srgb, var(--accent) 20%, transparent);
   }
 }
+
+/* The status icon on an avatar stretching into a typing pill and back. */
+@property --cut-x {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --cut-y {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --cut-rx {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --cut-ry {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+.avatar-cut {
+  -webkit-mask-image: radial-gradient(
+    ellipse var(--cut-rx) var(--cut-ry) at var(--cut-x) var(--cut-y),
+    transparent 94%,
+    #000 100%
+  );
+  mask-image: radial-gradient(
+    ellipse var(--cut-rx) var(--cut-ry) at var(--cut-x) var(--cut-y),
+    transparent 94%,
+    #000 100%
+  );
+  transition:
+    --cut-x 0.25s ease,
+    --cut-y 0.25s ease,
+    --cut-rx 0.25s ease,
+    --cut-ry 0.25s ease;
+}
+.typing-pill {
+  transition:
+    width 0.25s ease,
+    height 0.25s ease,
+    right 0.25s ease,
+    opacity 0.18s ease;
+}
+/* Only fades: scaling the icon could leave it stuck half-size. Coming back,
+   it waits for the pill to shrink onto it. */
+.status-swap {
+  transition: opacity 0.12s ease 0.16s;
+}
+.status-hidden {
+  opacity: 0;
+  transition-delay: 0s;
+}
+
+/* The three dots on someone's avatar while they type. */
+@keyframes typing-dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.45;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-1.5px);
+  }
+}
+.typing-dot {
+  animation: typing-dot 1.1s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .typing-dot {
+    animation: none;
+    opacity: 0.9;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .avatar-cut,
+  .typing-pill,
+  .status-swap {
+    transition: none;
+  }
+}

@@ -83,16 +83,16 @@ export interface UnicodeEmoji {
   group: number;
 }
 
-export const GROUPS: { id: number; label: string; icon: string }[] = [
-  { id: 0, label: "Smileys and emotion", icon: "😀" },
-  { id: 1, label: "People and body", icon: "👋" },
-  { id: 3, label: "Animals and nature", icon: "🐻" },
-  { id: 4, label: "Food and drink", icon: "🍔" },
-  { id: 5, label: "Travel and places", icon: "🚗" },
-  { id: 6, label: "Activities", icon: "⚽" },
-  { id: 7, label: "Objects", icon: "💡" },
-  { id: 8, label: "Symbols", icon: "❤️" },
-  { id: 9, label: "Flags", icon: "🏁" },
+export const GROUPS: { id: number; label: string }[] = [
+  { id: 0, label: "Smileys and emotion" },
+  { id: 1, label: "People and body" },
+  { id: 3, label: "Animals and nature" },
+  { id: 4, label: "Food and drink" },
+  { id: 5, label: "Travel and places" },
+  { id: 6, label: "Activities" },
+  { id: 7, label: "Objects" },
+  { id: 8, label: "Symbols" },
+  { id: 9, label: "Flags" },
 ];
 
 /**

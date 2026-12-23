@@ -765,6 +765,14 @@ pub struct Guild {
     pub banner_color: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub banner_color2: Option<u32>,
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Short labels that say what sort of community this is.
+    #[serde(default)]
+    pub traits: Vec<String>,
+    /// Whether people can join from its tag, without an invite.
+    #[serde(default)]
+    pub tag_join: bool,
     pub owner_id: Snowflake,
     /// Every role, most senior first, `@everyone` last.
     pub roles: Vec<Role>,
@@ -950,6 +958,37 @@ pub struct UpdateGuildRequest {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_id: Option<Snowflake>,
+    /// An empty string clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub traits: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag_join: Option<bool>,
+}
+
+pub const GUILD_DESCRIPTION_MAX: usize = 300;
+pub const GUILD_TRAITS_MAX: usize = 5;
+pub const GUILD_TRAIT_LEN_MAX: usize = 30;
+
+/// `GET /guilds/{id}/card`: what pressing a server tag shows.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ServerCard {
+    pub id: Snowflake,
+    pub name: String,
+    pub icon_url: Option<String>,
+    pub banner_url: Option<String>,
+    pub banner_color: Option<u32>,
+    pub banner_color2: Option<u32>,
+    pub description: Option<String>,
+    pub traits: Vec<String>,
+    pub tag: Option<GuildTag>,
+    pub member_count: u32,
+    pub online_count: u32,
+    pub created_at: i64,
+    /// You're already in it.
+    pub member: bool,
+    pub joinable: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
