@@ -1,13 +1,14 @@
-import { Search, UsersRound } from "lucide-react";
 import { useLive } from "../../stores/live";
 import { usePrefs } from "../../stores/prefs";
 import { ProfileCard } from "../profile/ProfilePopover";
 import { GuildMembers } from "../guild/GuildMembers";
+import { ActiveNow } from "../home/ActiveNow";
 import { ResizeHandle } from "../ui/ResizeHandle";
 
 /**
  * Right column. In a DM it shows the other person's profile; inside a
- * community its members, grouped by role and online status.
+ * community its members, grouped by role and online status; on the
+ * friends tab, what your friends are doing.
  */
 export function MemberSidebar() {
   const prefs = usePrefs((s) => s.prefs)!;
@@ -24,7 +25,7 @@ export function MemberSidebar() {
     return (
       <aside
         style={{ width }}
-        className="relative flex shrink-0 flex-col overflow-y-auto bg-panel"
+        className="relative flex shrink-0 flex-col overflow-y-auto bg-panel surface-panel"
         aria-label="Profile"
       >
         <ProfileCard key={recipient} userId={recipient} />
@@ -41,7 +42,7 @@ export function MemberSidebar() {
 
   if (guild) {
     return (
-      <aside style={{ width }} className="relative flex shrink-0 flex-col bg-panel" aria-label="Members">
+      <aside style={{ width }} className="relative flex shrink-0 flex-col bg-panel surface-panel" aria-label="Members">
         <GuildMembers key={guild.id} guild={guild} />
         <ResizeHandle
           edge="left"
@@ -57,33 +58,14 @@ export function MemberSidebar() {
   return (
     <aside
       style={{ width }}
-      className="relative flex shrink-0 flex-col bg-panel"
-      aria-label="Members"
+      className="relative flex shrink-0 flex-col bg-panel surface-panel"
+      aria-label="Active now"
     >
-      <div className="flex h-12 items-center border-b border-line px-2.5">
-        <label className="flex h-7 w-full items-center gap-2 rounded-md bg-rail px-2 text-faint">
-          <Search className="size-3.5 shrink-0" />
-          <input
-            disabled
-            placeholder="Search members"
-            aria-label="Search members"
-            className="w-full cursor-not-allowed bg-transparent text-[0.8125rem] outline-none placeholder:text-faint"
-          />
-        </label>
-      </div>
-      <div className="grid flex-1 place-items-center p-6 text-center">
-        <div>
-          <UsersRound className="mx-auto mb-3 size-6 text-faint" />
-          <p className="text-sm font-medium text-muted">No one here yet</p>
-          <p className="mt-1 text-[0.8125rem] leading-snug text-faint">
-            Open a community to see who's online and what roles they hold.
-          </p>
-        </div>
-      </div>
+      <ActiveNow />
 
       <ResizeHandle
         edge="left"
-        label="Resize member list"
+        label="Resize side panel"
         width={width}
         onPreview={(w) => preview({ member_sidebar_width: w })}
         onCommit={(w) => update({ member_sidebar_width: w })}

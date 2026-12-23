@@ -58,7 +58,7 @@ export function MobileStack({ list, main }: { list: ReactNode; main: ReactNode }
   return (
     <div ref={box} className="relative min-h-0 flex-1 overflow-hidden">
       <div
-        className={`absolute inset-0 flex ${moving}`}
+        className={`app-backdrop absolute inset-0 flex ${moving}`}
         style={{ transform: `translateX(${(progress - 1) * 28}%)` }}
         inert={open && drag === null}
         aria-hidden={open && drag === null}
@@ -71,7 +71,7 @@ export function MobileStack({ list, main }: { list: ReactNode; main: ReactNode }
         />
       </div>
       <div
-        className={`absolute inset-0 flex shadow-[-12px_0_32px_rgb(0_0_0/0.35)] ${moving}`}
+        className={`app-backdrop absolute inset-0 flex shadow-[-12px_0_32px_rgb(0_0_0/0.35)] ${moving}`}
         style={{ transform: `translateX(${progress * 100}%)`, touchAction: "pan-y" }}
         inert={!open}
         aria-hidden={!open}

@@ -132,6 +132,31 @@ body {
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
 
+/* A custom background (see stores/prefs.ts) is painted once, behind the whole
+   window. The panes on top turn see-through, keeping a light tint so they can
+   still be told apart. Settings, dialogs and menus don't use these classes, so
+   they stay solid. */
+:root[data-bg] body {
+  background: var(--chat-bg);
+}
+:root[data-bg] .surface-main {
+  background: transparent;
+}
+:root[data-bg] .surface-panel {
+  background: color-mix(in srgb, var(--bg-panel) 40%, transparent);
+}
+:root[data-bg] .surface-rail {
+  background: color-mix(in srgb, var(--bg-rail) 55%, transparent);
+}
+/* Phone layers slide over each other, so each needs its own opaque copy. */
+:root[data-bg] .app-backdrop {
+  background: var(--chat-bg);
+}
+:root[data-bg] .app-drawer {
+  --tint: color-mix(in srgb, var(--bg-panel) 40%, transparent);
+  background: linear-gradient(var(--tint), var(--tint)), var(--chat-bg);
+}
+
 /* No grey flash on tap in Android's WebView. */
 * {
   -webkit-tap-highlight-color: transparent;

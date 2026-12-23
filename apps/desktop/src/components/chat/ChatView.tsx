@@ -1,6 +1,6 @@
 import { appActive } from "../../lib/notifier";
 import clsx from "clsx";
-import { AlertCircle, ArrowLeft, CornerUpLeft, FileText, MessagesSquare, Paperclip, Pencil, RotateCw, SendHorizontal, Smile, SmilePlus, Trash2, X } from "lucide-react";
+import { AlertCircle, ArrowUpDown, CornerUpLeft, Ellipsis, FileText, MessageCircle, MessagesSquare, Paperclip, Pencil, Pin, RotateCw, Search, SendHorizontal, Smile, SmilePlus, Trash2, X } from "lucide-react";
 import {
   forwardRef,
   Fragment,
@@ -15,11 +15,15 @@ import {
   type ReactNode,
 } from "react";
 import { IpcError } from "../../lib/ipc";
-import { useCoarse, usePaneVisible } from "../../lib/media";
+import { useCoarse, useNarrow, usePaneVisible } from "../../lib/media";
 import { activeQuery, detokenize, pingsMe, tokenize, withTyped, type Candidate } from "../../lib/mentions";
 import { MESSAGE_MAX, type DmChannel, type GuildEmoji, type ReplyRef } from "../../lib/types";
 import { useMe } from "../../stores/auth";
-import { nameOf, typingIn, useLive, type ChatItem } from "../../stores/live";
+import { useUi } from "../../stores/ui";
+import { ContextMenu, type MenuItem } from "../ui/ContextMenu";
+import { ConfirmDialog } from "../ui/Dialog";
+import { NewPostForm } from "./NewPostForm";
+import { nameOf, plainText, typingIn, useLive, type ChatItem } from "../../stores/live";
 import { toast } from "../../stores/toast";
 import { Avatar } from "../ui/Avatar";
 import { PresenceAvatar } from "../presence/StatusIcon";
@@ -131,11 +135,24 @@ export function ChatView({ target }: { target: ChatTarget }) {
   const prevHeight = useRef<number | null>(null);
   const items = channel?.items ?? [];
   const [replyTo, setReplyTo] = useState<ChatItem | null>(null);
+  const myId = useMe()?.id;
   // A forum shows its posts first; one is opened as a thread.
   const [openPost, setOpenPost] = useState<string | null>(null);
+  // Title a new forum post starts with, or null while none is being written.
+  const [newPost, setNewPost] = useState<string | null>(null);
+  const [menu, setMenu] = useState<{ id: string; at: { x: number; y: number } } | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [pinned, togglePin] = usePinnedPosts();
+  const narrow = useNarrow();
   const posts = useMemo(() => (target.forum ? forumPosts(items) : []), [items, target.forum]);
   const open = openPost ? posts.find((p) => p.post.id === openPost) : undefined;
   const inThread = Boolean(target.forum && open);
+  const showList = Boolean(target.forum && !(narrow && inThread));
+  // The open post takes the side panel's place.
+  useEffect(() => {
+    useUi.setState({ postOpen: inThread });
+    return () => useUi.setState({ postOpen: false });
+  }, [inThread]);
   const threadItems = open ? [open.post, ...open.replies].sort((a, b) => timeOf(a) - timeOf(b)) : [];
 
   const openThread = (post: ChatItem) => {
@@ -164,6 +181,11 @@ export function ChatView({ target }: { target: ChatTarget }) {
 
   // A search result (or anything else) asked to be shown: scroll to it and flash it.
   const focus = channel?.focus;
+  useEffect(() => {
+    if (!target.forum || !focus) return;
+    const found = posts.find((p) => p.post.id === focus || p.replies.some((r) => r.id === focus));
+    if (found) setOpenPost(found.post.id);
+  }, [focus, posts, target.forum]);
   useLayoutEffect(() => {
     if (!focus) return;
     const el = scroller.current?.querySelector<HTMLElement>(`[data-mid="${CSS.escape(focus)}"]`);
@@ -174,7 +196,7 @@ export function ChatView({ target }: { target: ChatTarget }) {
     el.classList.add("msg-flash");
     setTimeout(() => el.classList.remove("msg-flash"), 1600);
     clearFocus(dm.id);
-  }, [focus, items, clearFocus, dm.id]);
+  }, [focus, items, openPost, clearFocus, dm.id]);
 
   useEffect(() => {
     atBottom.current = true;
@@ -215,32 +237,8 @@ export function ChatView({ target }: { target: ChatTarget }) {
     }
   };
 
-  return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      {inThread && open && (
-        <div className="flex h-11 shrink-0 items-center gap-1.5 border-b border-line px-2">
-          <button
-            type="button"
-            onClick={closeThread}
-            aria-label="Back to posts"
-            className="grid size-8 place-items-center rounded-md text-muted hover:bg-hover hover:text-fg"
-          >
-            <ArrowLeft className="size-4" />
-          </button>
-          <span className="min-w-0 flex-1 truncate text-sm font-semibold">{titleOf(open.post)}</span>
-          <span className="shrink-0 text-xs text-faint">
-            {open.replies.length} {open.replies.length === 1 ? "reply" : "replies"}
-          </span>
-        </div>
-      )}
-      <div
-        ref={scroller}
-        onScroll={onScroll}
-        className="min-h-0 flex-1 overflow-y-auto pb-2"
-        role="log"
-        aria-label={target.logLabel}
-      >
-        {!target.forum && channel?.loaded && !channel.hasMore && target.start}
+  const status = (
+    <>
         {target.notice && (
           <p className="mx-4 my-3 rounded-lg bg-hover/60 px-3 py-2 text-sm text-muted">{target.notice}</p>
         )}
@@ -261,12 +259,71 @@ export function ChatView({ target }: { target: ChatTarget }) {
             </Button>
           </div>
         )}
-        {target.forum && !inThread ? (
-          <ForumList items={items} onOpen={openThread} />
-        ) : (
-          <MessageList items={target.forum ? threadItems : items} target={target} onReply={setReplyTo} />
-        )}
-      </div>
+    </>
+  );
+
+  const menuPost = menu && posts.find((p) => p.post.id === menu.id);
+  const doomed = deleting && posts.find((p) => p.post.id === deleting);
+
+  return (
+    <div className="flex min-h-0 flex-1">
+      {showList && (
+        <div
+          className="min-h-0 min-w-0 flex-1 overflow-y-auto"
+          onScroll={(e) => {
+            // Newest posts are on top, so older ones are fetched near the end.
+            const el = e.currentTarget;
+            if (el.scrollHeight - el.scrollTop - el.clientHeight < 200 && channel?.hasMore && !channel.loading)
+              void loadOlder(dm.id);
+          }}
+        >
+          {status}
+          <ForumList
+            items={items}
+            target={target}
+            openId={open?.post.id}
+            pinned={pinned}
+            onOpen={openThread}
+            onMenu={(id, at) => setMenu({ id, at })}
+            newPost={newPost}
+            onNewPost={setNewPost}
+          />
+        </div>
+      )}
+      {(!target.forum || inThread) && (
+        <div
+          className={clsx(
+            "flex min-h-0 min-w-0 flex-col",
+            showList ? "w-[55%] shrink-0 border-l border-line" : "flex-1",
+          )}
+        >
+          {inThread && open && (
+            <PostHeader
+              post={open.post}
+              target={target}
+              onMenu={(at) => setMenu({ id: open.post.id, at })}
+              onClose={closeThread}
+            />
+          )}
+          <div
+            ref={scroller}
+            onScroll={onScroll}
+            className="min-h-0 flex-1 overflow-y-auto pb-2"
+            role="log"
+            aria-label={target.logLabel}
+          >
+            {!target.forum && channel?.loaded && !channel.hasMore && target.start}
+            {status}
+            {inThread && open ? (
+              // A post reads from the bottom up: its title, the post, then the comments.
+              <div className="flex min-h-full flex-col justify-end">
+                <PostTitle post={open.post} target={target} />
+                <MessageList items={threadItems} target={target} onReply={setReplyTo} post={open.post} />
+              </div>
+            ) : (
+              <MessageList items={items} target={target} onReply={setReplyTo} />
+            )}
+          </div>
       {detached && (
         <div className="mx-4 mb-1 flex items-center gap-3 rounded-lg bg-accent/15 px-3 py-1.5 text-sm">
           <span className="min-w-0 flex-1 truncate">You're viewing older messages.</span>
@@ -282,13 +339,43 @@ export function ChatView({ target }: { target: ChatTarget }) {
           </button>
         </div>
       )}
-      <TypingLine channelId={dm.id} />
-      <Composer
-        target={inThread ? { ...target, placeholder: "Reply to this post" } : target}
-        replyTo={replyTo}
-        replyToFallback={inThread ? (open?.post ?? null) : null}
-        onCancelReply={() => setReplyTo(null)}
-      />
+          <TypingLine channelId={dm.id} />
+          <Composer
+            key={open?.post.id ?? dm.id}
+            target={inThread && open ? { ...target, placeholder: `Send a message in "${titleOf(open.post)}"` } : target}
+            replyTo={replyTo}
+            replyToFallback={inThread ? (open?.post ?? null) : null}
+            onCancelReply={() => setReplyTo(null)}
+          />
+        </div>
+      )}
+      {menu && menuPost && (
+        <ContextMenu
+          at={menu.at}
+          label="Post actions"
+          onClose={() => setMenu(null)}
+          items={postMenu(menuPost.post, {
+            pinned: pinned.has(menuPost.post.id),
+            canDelete: menuPost.post.author.id === myId || target.canModerate,
+            onOpen: () => openThread(menuPost.post),
+            onPin: () => togglePin(menuPost.post.id),
+            onDelete: () => setDeleting(menuPost.post.id),
+          })}
+        />
+      )}
+      {doomed && (
+        <ConfirmDialog
+          title="Delete post?"
+          body="The post is removed for everyone, and its replies are hidden with it."
+          action="Delete post"
+          onConfirm={async () => {
+            await useLive.getState().remove(dm.id, doomed.post.id);
+            if (openPost === doomed.post.id) closeThread();
+            setDeleting(null);
+          }}
+          onClose={() => setDeleting(null)}
+        />
+      )}
     </div>
   );
 }
@@ -313,7 +400,10 @@ function MessageList({
   items,
   target,
   onReply,
+  post,
 }: {
+  /** The forum post these are, so comments on it don't quote it. */
+  post?: ChatItem;
   items: ChatItem[];
   target: ChatTarget;
   onReply: (m: ChatItem) => void;
@@ -330,7 +420,15 @@ function MessageList({
         const t = timeOf(m);
         const pt = prev ? timeOf(prev) : 0;
         const newDay = !prev || new Date(t).toDateString() !== new Date(pt).toDateString();
-        const grouped = !newDay && prev !== null && prev.author.id === m.author.id && t - pt < GROUP_MS;
+        // Answering the post is just commenting; answering a comment still quotes it.
+        const onPost = Boolean(post && m.reply_to?.id === post.id);
+        const grouped =
+          !newDay &&
+          prev !== null &&
+          prev.id !== post?.id &&
+          !(post && m.reply_to && !onPost) &&
+          prev.author.id === m.author.id &&
+          t - pt < GROUP_MS;
         prev = m;
         return (
           <Fragment key={m.id}>
@@ -348,7 +446,11 @@ function MessageList({
               target={target}
               onReply={onReply}
               fresh={m.pending === "sending" || (!m.pending && m.author.id !== myId && t > shownAt)}
+              onPost={onPost}
+              isPost={m.id === post?.id}
+              op={post?.author.id === m.author.id}
             />
+            {m.id === post?.id && items.length > 1 && <li aria-hidden className="mx-4 mt-3 border-t border-line" />}
           </Fragment>
         );
       })}
@@ -384,7 +486,8 @@ function forumPosts(items: ChatItem[]): ForumPost[] {
     else entry.replies.push(m);
     posts.set(root.id, entry);
   }
-  return [...posts.values()].sort((a, b) => timeOf(b.post) - timeOf(a.post));
+  // Replies to a deleted post are not posts of their own.
+  return [...posts.values()].filter((p) => !p.post.reply_to?.deleted).sort((a, b) => timeOf(b.post) - timeOf(a.post));
 }
 
 /** A post's name: its first line, or what it carries. */
@@ -401,53 +504,272 @@ function bodyOf(m: ChatItem): string {
   return m.content.split("\n").slice(1).join("\n").trim();
 }
 
-/** The forum's posts as cards, newest first. */
-function ForumList({ items, onOpen }: { items: ChatItem[]; onOpen: (post: ChatItem) => void }) {
+/** "just now", "5m ago", "25d ago", ">30d ago". */
+function ago(t: number): string {
+  const min = Math.floor((Date.now() - t) / 60_000);
+  if (min < 1) return "just now";
+  if (min < 60) return `${min}m ago`;
+  if (min < 1440) return `${Math.floor(min / 60)}h ago`;
+  const days = Math.floor(min / 1440);
+  return days > 30 ? ">30d ago" : `${days}d ago`;
+}
+
+type ForumSort = "active" | "posted";
+
+/** A forum: search or start a post, then the posts as cards. */
+function ForumList({
+  items,
+  target,
+  openId,
+  pinned,
+  onOpen,
+  onMenu,
+  newPost,
+  onNewPost,
+}: {
+  items: ChatItem[];
+  target: ChatTarget;
+  openId?: string;
+  pinned: Set<string>;
+  onOpen: (post: ChatItem) => void;
+  onMenu: (id: string, at: { x: number; y: number }) => void;
+  newPost: string | null;
+  onNewPost: (title: string | null) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [sort, setSort] = useState<ForumSort>("active");
   const posts = useMemo(() => forumPosts(items), [items]);
-  if (posts.length === 0) {
-    return (
-      <div className="grid place-items-center px-6 py-16 text-center">
-        <div className="max-w-sm">
-          <MessagesSquare className="mx-auto mb-3 size-8 text-faint" />
-          <p className="font-medium">No posts yet</p>
-          <p className="mt-1 text-sm text-muted">Write the first one in the box below.</p>
-        </div>
-      </div>
-    );
-  }
+  const needle = query.trim().toLowerCase();
+  const shown = useMemo(() => {
+    const lastAt = (p: ForumPost) => Math.max(timeOf(p.post), ...p.replies.map(timeOf));
+    const found = posts.filter((p) => !needle || p.post.content.toLowerCase().includes(needle));
+    if (sort === "active") found.sort((a, b) => lastAt(b) - lastAt(a));
+    return found.sort((a, b) => Number(pinned.has(b.post.id)) - Number(pinned.has(a.post.id)));
+  }, [posts, needle, sort, pinned]);
+
+  const start = () => {
+    onNewPost(query.trim());
+    setQuery("");
+  };
+
   return (
-    <div className="p-3">
-      <h2 className="px-1 pb-2 text-xs font-semibold text-faint">Posts</h2>
-      <ul className="flex flex-col gap-2">
-        {posts.map(({ post, replies }) => {
-          const last = replies.length ? replies[replies.length - 1] : post;
-          const body = bodyOf(post);
-          return (
-            <li key={post.id}>
-              <button
-                type="button"
-                onClick={() => onOpen(post)}
-                className="flex w-full flex-col gap-1.5 rounded-xl bg-panel p-3 text-left ring-1 ring-line hover:bg-hover/60"
-              >
-                <span className="flex min-w-0 items-center gap-2">
-                  <PresenceAvatar user={post.author} size={20} />
-                  <span className="truncate text-sm font-semibold">{titleOf(post)}</span>
-                </span>
-                {body && <span className="line-clamp-2 text-sm text-muted">{body}</span>}
-                <span className="flex min-w-0 items-center gap-1.5 text-xs text-faint">
-                  <span className="truncate">{nameOf(post.author)}</span>
-                  <span aria-hidden>·</span>
-                  <span className="shrink-0">
-                    {replies.length} {replies.length === 1 ? "reply" : "replies"}
-                  </span>
-                  <span aria-hidden>·</span>
-                  <span className="shrink-0">{stampLabel(timeOf(last))}</span>
-                </span>
-              </button>
+    <div className="flex flex-col gap-3 p-4">
+      {newPost !== null ? (
+        <NewPostForm target={target} initialTitle={newPost} onClose={() => onNewPost(null)} />
+      ) : (
+        <div className="flex items-center gap-3 rounded-xl bg-raised/50 py-2 pr-2 pl-4 ring-1 ring-line focus-within:ring-accent">
+          <Search className="size-5 shrink-0 text-muted" />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search or create a post..."
+            aria-label="Search or create a post"
+            className="selectable h-8 min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted"
+          />
+          <button
+            type="button"
+            onClick={start}
+            disabled={target.blocked !== null}
+            title={target.blocked ?? undefined}
+            className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-accent px-3 text-sm font-semibold text-on-accent hover:brightness-110 disabled:opacity-50"
+          >
+            <MessageCircle className="size-4" />
+            New Post
+          </button>
+        </div>
+      )}
+
+      <label className="flex w-fit items-center gap-2 rounded-full bg-raised/50 py-1.5 pr-2 pl-3 text-sm text-muted ring-1 ring-line">
+        <ArrowUpDown className="size-4" />
+        <span className="sr-only">Sort posts by</span>
+        <select
+          value={sort}
+          onChange={(e) => setSort(e.target.value as ForumSort)}
+          className="cursor-pointer bg-transparent outline-none [&>option]:bg-raised [&>option]:text-fg"
+        >
+          <option value="active">Recently active</option>
+          <option value="posted">Date posted</option>
+        </select>
+      </label>
+
+      {shown.length === 0 ? (
+        <div className="px-6 py-16 text-center">
+          <MessagesSquare className="mx-auto mb-3 size-8 text-faint" />
+          <p className="font-medium">{needle ? "No matching posts" : "No posts yet"}</p>
+          <p className="mt-1 text-sm text-muted">
+            {needle ? "New Post starts one with that title." : "Start the first one with New Post."}
+          </p>
+        </div>
+      ) : (
+        <ul className="flex flex-col gap-4">
+          {shown.map((p) => (
+            <li key={p.post.id}>
+              <ForumCard
+                entry={p}
+                target={target}
+                selected={p.post.id === openId}
+                pinned={pinned.has(p.post.id)}
+                onOpen={onOpen}
+                onMenu={onMenu}
+              />
             </li>
-          );
-        })}
-      </ul>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function ForumCard({
+  entry: { post, replies },
+  target,
+  selected,
+  pinned,
+  onOpen,
+  onMenu,
+}: {
+  entry: ForumPost;
+  target: ChatTarget;
+  selected: boolean;
+  pinned: boolean;
+  onOpen: (post: ChatItem) => void;
+  onMenu: (id: string, at: { x: number; y: number }) => void;
+}) {
+  const users = useLive((s) => s.users);
+  const guild = useLive((s) => (target.guildId ? s.guilds[target.guildId] : undefined));
+  const nameStyle = roleNameStyle(useMemberColorRole(target.guildId, post.author.id));
+  const plain = (text: string) => plainText(text, users, guild);
+  const body = bodyOf(post);
+  const preview = body ? plain(body) : post.attachments?.length ? "Click to see attachment" : "";
+  const last = Math.max(timeOf(post), ...replies.map(timeOf));
+  return (
+    <button
+      type="button"
+      onClick={() => onOpen(post)}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        // The keyboard's menu key reports no pointer position.
+        const box = e.currentTarget.getBoundingClientRect();
+        onMenu(post.id, e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : { x: box.left, y: box.bottom });
+      }}
+      aria-current={selected || undefined}
+      className={clsx(
+        "flex w-full flex-col gap-1.5 rounded-xl bg-raised/40 px-3 py-3.5 text-left ring-1 hover:bg-raised/70",
+        selected ? "ring-faint" : "ring-line",
+      )}
+    >
+      <span className="line-clamp-2 text-lg leading-snug font-semibold">{plain(titleOf(post))}</span>
+      <span className="truncate text-sm text-muted">
+        <span className="font-semibold text-fg" style={nameStyle}>
+          {nameOf(users[post.author.id] ?? post.author)}
+        </span>
+        {preview && <>: {preview}</>}
+        {post.edited_at && <span className="ml-1.5 text-[0.6875rem] text-faint">(edited)</span>}
+      </span>
+      <span className="mt-1 flex items-center gap-4 text-[0.8125rem] text-muted">
+        <span className="flex items-center gap-1.5 font-medium">
+          <MessageCircle className="size-3.5" aria-label="Replies" />
+          {replies.length}
+        </span>
+        <span>{ago(last)}</span>
+        {pinned && <Pin className="size-3.5" aria-label="Pinned for you" />}
+      </span>
+    </button>
+  );
+}
+
+const PINS_KEY = "echo.pinnedPosts";
+
+/** Posts you keep at the top. Stored on this device only. */
+function usePinnedPosts(): [Set<string>, (id: string) => void] {
+  const [pinned, setPinned] = useState(() => {
+    try {
+      return new Set<string>(JSON.parse(localStorage.getItem(PINS_KEY) ?? "[]"));
+    } catch {
+      return new Set<string>();
+    }
+  });
+  const toggle = (id: string) => {
+    const next = new Set(pinned);
+    if (!next.delete(id)) next.add(id);
+    setPinned(next);
+    try {
+      localStorage.setItem(PINS_KEY, JSON.stringify([...next]));
+    } catch {
+      toast.error("Couldn't save your pinned posts.");
+    }
+  };
+  return [pinned, toggle];
+}
+
+function copy(text: string) {
+  navigator.clipboard.writeText(text).catch(() => toast.error("Couldn't copy to the clipboard."));
+}
+
+function postMenu(
+  post: ChatItem,
+  o: { pinned: boolean; canDelete: boolean; onOpen: () => void; onPin: () => void; onDelete: () => void },
+): MenuItem[] {
+  const items: MenuItem[] = [
+    { kind: "item", label: "Open Post", onSelect: o.onOpen },
+    { kind: "item", label: o.pinned ? "Unpin for me" : "Pin for me", icon: Pin, onSelect: o.onPin },
+    { kind: "separator" },
+    { kind: "item", label: "Copy Post Text", onSelect: () => copy(post.content) },
+    { kind: "item", label: "Copy Post ID", onSelect: () => copy(post.id) },
+  ];
+  if (o.canDelete && !post.pending) {
+    items.push({ kind: "separator" }, { kind: "item", label: "Delete Post", danger: true, onSelect: o.onDelete });
+  }
+  return items;
+}
+
+function PostHeader({
+  post,
+  target,
+  onMenu,
+  onClose,
+}: {
+  post: ChatItem;
+  target: ChatTarget;
+  onMenu: (at: { x: number; y: number }) => void;
+  onClose: () => void;
+}) {
+  const users = useLive((s) => s.users);
+  const guild = useLive((s) => (target.guildId ? s.guilds[target.guildId] : undefined));
+  const button = "grid size-8 shrink-0 place-items-center rounded-md text-muted hover:bg-hover hover:text-fg";
+  return (
+    <div className="flex h-12 shrink-0 items-center gap-1 border-b border-line pr-2 pl-4">
+      <h2 className="min-w-0 flex-1 truncate font-semibold">{plainText(titleOf(post), users, guild)}</h2>
+      <button
+        type="button"
+        aria-label="Post actions"
+        className={button}
+        onClick={(e) => {
+          const box = e.currentTarget.getBoundingClientRect();
+          onMenu({ x: box.left, y: box.bottom });
+        }}
+      >
+        <Ellipsis className="size-5" />
+      </button>
+      <button type="button" aria-label="Close post" className={button} onClick={onClose}>
+        <X className="size-5" />
+      </button>
+    </div>
+  );
+}
+
+/** The big heading an open post starts with. */
+function PostTitle({ post, target }: { post: ChatItem; target: ChatTarget }) {
+  const users = useLive((s) => s.users);
+  const guild = useLive((s) => (target.guildId ? s.guilds[target.guildId] : undefined));
+  return (
+    <div className="px-4 pt-8 pb-2">
+      <span className="grid size-16 place-items-center rounded-full bg-hover">
+        <MessageCircle className="size-8 text-muted" />
+      </span>
+      <h2 className="selectable mt-3 font-display text-3xl font-semibold tracking-tight break-words">
+        {plainText(titleOf(post), users, guild)}
+      </h2>
     </div>
   );
 }
@@ -459,7 +781,16 @@ function MessageRow({
   target,
   onReply,
   fresh,
+  onPost,
+  isPost,
+  op,
 }: {
+  /** The post itself: its first line is already the heading. */
+  isPost?: boolean;
+  /** A comment on the forum post itself: nothing to quote. */
+  onPost?: boolean;
+  /** Written by whoever started the forum post. */
+  op?: boolean;
   m: ChatItem;
   grouped: boolean;
   time: number;
@@ -469,6 +800,7 @@ function MessageRow({
 }) {
   const channelId = target.id;
   const canModerate = target.canModerate;
+  const shownText = isPost ? bodyOf(m) : m.content;
   const aimedAtMe = pingsMe(m, useMe()?.id, target.myRoles);
   const [picker, setPicker] = useState(false);
   const pickerBtn = useRef<HTMLButtonElement>(null);
@@ -529,7 +861,7 @@ function MessageRow({
         )}
       </div>
       <div className="min-w-0 flex-1">
-        {m.reply_to && <ReplyPreview reply={m.reply_to} guildId={target.guildId} />}
+        {m.reply_to && !onPost && <ReplyPreview reply={m.reply_to} guildId={target.guildId} />}
         {!grouped && (
           <p className="flex items-baseline gap-2">
             <ProfileTrigger userId={author.id} guildId={target.guildId} className="rounded font-semibold hover:underline">
@@ -537,6 +869,11 @@ function MessageRow({
             </ProfileTrigger>
             {target.guildId && <MemberRoleIcon guildId={target.guildId} userId={author.id} className="self-center text-sm" />}
             <UserTagChip user={author} className="self-center" />
+            {op && (
+              <span title="Original poster" className="self-center rounded bg-accent-soft px-1 text-[0.625rem] font-bold text-accent">
+                OP
+              </span>
+            )}
             <time dateTime={new Date(time).toISOString()} title={fullFmt.format(time)} className="text-xs text-faint">
               {m.pending
                 ? "Sending…"
@@ -547,8 +884,8 @@ function MessageRow({
         {editing ? (
           <EditBox m={m} target={target} onDone={() => setEditing(false)} />
         ) : (
-          <p className={clsx("selectable leading-relaxed break-words whitespace-pre-wrap", !m.content && "hidden")}>
-            <MessageText text={m.content} guildId={target.guildId} emojis={m.emojis} />
+          <p className={clsx("selectable leading-relaxed break-words whitespace-pre-wrap", !shownText && "hidden")}>
+            <MessageText text={shownText} guildId={target.guildId} emojis={m.emojis} />
             {m.edited_at && (
               <span title={`Edited ${fullFmt.format(m.edited_at)}`} className="ml-1.5 text-[0.6875rem] text-faint">
                 (edited)

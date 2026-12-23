@@ -24,7 +24,7 @@ export function PendingScreen({ message }: { message: string }) {
   };
 
   return (
-    <div className="grid h-full place-items-center bg-main p-8">
+    <div className="grid h-full place-items-center bg-main surface-main p-8">
       <div className="pop-in max-w-sm text-center">
         <CloudOff className="mx-auto size-9 text-idle" />
         <h1 className="mt-5 font-display text-2xl font-semibold tracking-tight">Waiting for the server</h1>

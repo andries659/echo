@@ -28,7 +28,7 @@ export function VoiceBar() {
           : "Voice connected, nobody else yet";
   const Icon = failed || joining || connecting ? SignalLow : Signal;
   return (
-    <div className="flex items-center gap-2 border-t border-line bg-panel px-3 py-2" role="status">
+    <div className="flex items-center gap-2 border-t border-line bg-panel surface-panel px-3 py-2" role="status">
       <Icon aria-hidden className={failed ? "size-4 shrink-0 text-dnd" : "size-4 shrink-0 text-ok"} />
       <div className="min-w-0 flex-1 leading-tight">
         <p className={failed ? "truncate text-sm font-semibold text-dnd" : "truncate text-sm font-semibold text-ok"}>{label}</p>

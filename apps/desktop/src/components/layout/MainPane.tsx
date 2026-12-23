@@ -34,7 +34,7 @@ export function MainPane() {
   const [drawer, setDrawer] = useState(false);
 
   return (
-    <main className="flex min-w-0 flex-1 flex-col bg-main" style={{ background: "var(--chat-bg, var(--bg-main))" }}>
+    <main className="flex min-w-0 flex-1 flex-col bg-main surface-main">
       <header
         className={clsx("flex h-12 shrink-0 items-center border-b border-line", narrow ? "gap-2 px-2" : "gap-3 px-4")}
       >

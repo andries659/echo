@@ -16,6 +16,8 @@ interface UiStore {
   /** Open overlays that close on Android's back (see lib/androidBack.ts). */
   overlays: number;
   mobilePane: MobilePane;
+  /** A forum post is open beside its list, where the side panel would be. */
+  postOpen: boolean;
   setMobilePane: (p: MobilePane) => void;
   settingsOpen: boolean;
   settingsSection: SettingsSection;
@@ -26,6 +28,7 @@ interface UiStore {
 export const useUi = create<UiStore>((set) => ({
   overlays: 0,
   mobilePane: "list",
+  postOpen: false,
   setMobilePane: (mobilePane) => set({ mobilePane }),
   settingsOpen: false,
   settingsSection: "account",

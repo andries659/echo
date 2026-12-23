@@ -26,8 +26,8 @@ export function AuthScreen({ reason }: { reason: string | null }) {
   };
 
   return (
-    <div className="flex h-full bg-main">
-      <aside className="relative hidden w-[38%] max-w-md shrink-0 overflow-hidden bg-rail md:block" aria-hidden="true">
+    <div className="flex h-full bg-main surface-main">
+      <aside className="relative hidden w-[38%] max-w-md shrink-0 overflow-hidden bg-rail surface-rail md:block" aria-hidden="true">
         <Ripples />
         <div className="absolute bottom-10 left-10 right-10">
           <p className="font-display text-3xl font-semibold tracking-tight">ECHO</p>

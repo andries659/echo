@@ -74,6 +74,7 @@ export default function App() {
   const mobilePane = useUi((s) => s.mobilePane);
   const settingsOpen = useUi((s) => s.settingsOpen);
   const overlays = useUi((s) => s.overlays);
+  const postOpen = useUi((s) => s.postOpen);
   useAndroidBack(auth.status === "signed_in" && (overlays > 0 || settingsOpen || (narrow && mobilePane === "main")));
 
   if (loadError) return <CoreError code={loadError.code} message={loadError.message} />;
@@ -108,7 +109,7 @@ export default function App() {
           <ServerRail />
           <ChannelSidebar />
           <MainPane />
-          {prefs.show_member_sidebar && <MemberSidebar />}
+          {prefs.show_member_sidebar && !postOpen && <MemberSidebar />}
         </div>
       )}
       <SettingsModal />
@@ -120,7 +121,7 @@ export default function App() {
 
 function Splash() {
   return (
-    <div className="grid h-full place-items-center bg-rail text-accent" aria-busy="true" aria-label="Loading ECHO">
+    <div className="grid h-full place-items-center bg-rail surface-main text-accent" aria-busy="true" aria-label="Loading ECHO">
       <EchoMark className="size-14 animate-pulse" />
     </div>
   );

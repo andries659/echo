@@ -570,7 +570,11 @@ export const useLive = create<LiveStore>((set, get) => {
         onVoiceSignal(e.d.channel_id, e.d.from, e.d.signal);
         break;
       case "message_delete":
-        patchChannel(e.d.channel_id, (c) => ({ items: c.items.filter((x) => x.id !== e.d.id) }));
+        patchChannel(e.d.channel_id, (c) => ({
+          items: c.items
+            .filter((x) => x.id !== e.d.id)
+            .map((x) => (x.reply_to?.id === e.d.id ? { ...x, reply_to: { ...x.reply_to, deleted: true } } : x)),
+        }));
         break;
       case "channel_create":
         rememberUsers([e.d.recipient]);

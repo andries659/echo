@@ -35,7 +35,7 @@ export function MobileGuildDrawer({ guildId, onClose }: { guildId: string; onClo
         aria-modal="true"
         aria-label={`${guild.name}: channels and members`}
         style={{ paddingTop: "env(safe-area-inset-top)", paddingBottom: "env(safe-area-inset-bottom)" }}
-        className="drawer-in relative flex h-full w-[86%] max-w-sm flex-col bg-panel shadow-2xl shadow-black/50"
+        className="drawer-in relative flex h-full w-[86%] max-w-sm flex-col bg-panel app-drawer shadow-2xl shadow-black/50"
       >
         <div className="flex items-center gap-1.5 px-2.5 py-2">
           <label className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-lg bg-rail px-3 text-faint focus-within:ring-2 focus-within:ring-accent">

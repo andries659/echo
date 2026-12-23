@@ -143,7 +143,7 @@ function BackgroundRow() {
   const css = backgroundCss(bg, prefs.theme) ?? "var(--bg-main)";
 
   return (
-    <Row title="Background" hint="Behind your conversations.">
+    <Row title="Background" hint="Behind the whole app, apart from settings.">
       <div
         className="overflow-hidden rounded-xl p-4 ring-1 ring-line"
         style={{ background: css }}

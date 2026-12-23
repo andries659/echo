@@ -32,7 +32,7 @@ export function ChannelSidebar() {
   return (
     <aside
       style={narrow ? undefined : { width }}
-      className={clsx("relative flex shrink-0 flex-col bg-panel", narrow && "min-w-0 flex-1")}
+      className={clsx("relative flex shrink-0 flex-col bg-panel surface-panel", narrow && "min-w-0 flex-1")}
       aria-label={guild ? `${guild.name} channels` : "Home navigation"}
     >
       {guild ? <GuildNav key={guild.id} guild={guild} /> : <HomeNav />}

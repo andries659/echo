@@ -105,7 +105,7 @@ function paintedStops(bg: Background, theme: Theme): string[] {
   return stops.map((c) => mix(c, SURFACE[theme], d));
 }
 
-/** CSS `background` for the conversation area, or null for the theme default. */
+/** CSS `background` for the whole app, or null for the theme default. */
 export function backgroundCss(bg: Background, theme: Theme): string | null {
   if (bg.kind === "default") return null;
   const [a, b] = paintedStops(bg, theme);
@@ -148,4 +148,5 @@ function applyToDocument(p: Prefs) {
   const bg = backgroundCss(p.background, p.theme);
   if (bg) root.style.setProperty("--chat-bg", bg);
   else root.style.removeProperty("--chat-bg");
+  root.toggleAttribute("data-bg", bg !== null);
 }
