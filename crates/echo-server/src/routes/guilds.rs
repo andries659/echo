@@ -177,7 +177,11 @@ async fn delete_guild(
     }
     let members = store::guilds::member_ids(&state.db, id.0).await?;
     let expression_keys = store::expressions::image_keys(&state.db, id.0).await?;
+    let wearers = store::guilds::tag_wearers(&state.db, id.0, None).await?;
     store::guilds::delete(&state.db, id.0).await?;
+    for user in wearers {
+        guilds::announce_wearer(&state, user).await?;
+    }
     if let Some(key) = &ctx.guild.icon_key {
         crate::routes::users::forget_media(&state, key).await?;
     }
@@ -375,6 +379,9 @@ async fn update_tag(
     };
     let enabled = req.enabled.unwrap_or(current.enabled);
     store::guilds::update_tag(&state.db, id.0, tag.0, &name, color, badge.as_deref(), enabled).await?;
+    for user in store::guilds::tag_wearers(&state.db, id.0, Some(tag.0)).await? {
+        guilds::announce_wearer(&state, user).await?;
+    }
     guilds::broadcast(&state, id.0).await?;
     Ok(Json(guilds::guild_for(&state, id.0, ctx.user).await?))
 }
@@ -387,7 +394,11 @@ async fn delete_tag(
     let ctx = Ctx::load(&state, id.0, auth.user_id).await?;
     ctx.require(Permissions::MANAGE_GUILD, "manage this community's tags")?;
     admin_limit(&state, ctx.user)?;
+    let wearers = store::guilds::tag_wearers(&state.db, id.0, Some(tag.0)).await?;
     store::guilds::delete_tag(&state.db, id.0, tag.0).await?;
+    for user in wearers {
+        guilds::announce_wearer(&state, user).await?;
+    }
     guilds::broadcast(&state, id.0).await?;
     Ok(Json(guilds::guild_for(&state, id.0, ctx.user).await?))
 }
@@ -403,6 +414,7 @@ async fn equip_tag(
     if !store::guilds::set_member_tag(&state.db, id.0, ctx.user, req.tag_id.map(|t| t.0)).await? {
         return Err(AppError::BadRequest("That tag doesn't exist in this community.".into()));
     }
+    guilds::announce_wearer(&state, ctx.user).await?;
     let member = store::guilds::member_full(&state.db, id.0, ctx.user)
         .await?
         .ok_or(AppError::NotFound)?;

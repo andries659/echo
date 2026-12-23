@@ -33,6 +33,7 @@ import { ChannelDialog } from "./ChannelDialog";
 import { InviteDialog } from "./InviteDialog";
 import { NicknameDialog } from "./NicknameDialog";
 import { GuildSettings } from "./GuildSettings";
+import { GuildIcon } from "./GuildIcon";
 import { ActionMenu } from "../ui/ActionMenu";
 import { contextMenuAt, useLongPress } from "../../lib/longPress";
 import { channelIcon } from "./ChannelIcon";
@@ -77,6 +78,8 @@ export function GuildNav({
   const categories = guild.channels.filter((c) => c.kind === "category");
   const childrenOf = (id: string) => guild.channels.filter((c) => c.parent_id === id);
   const activeId = paneVisible && view.kind === "channel" && view.guildId === guild.id ? view.channelId : null;
+  const bannerSrc = mediaSrc(guild.banner_url);
+  const gradient = bannerGradient(guild.banner_color, guild.banner_color2);
   const needle = query?.trim().toLowerCase() ?? "";
   const matching = needle
     ? guild.channels.filter((c) => c.kind !== "category" && c.name.toLowerCase().includes(needle))
@@ -101,34 +104,36 @@ export function GuildNav({
 
   return (
     <>
-      <div className="relative">
-        <div className="relative">
-          {(() => {
-            const src = mediaSrc(guild.banner_url);
-            const gradient = bannerGradient(guild.banner_color, guild.banner_color2);
-            if (src) {
-              return (
-                <>
-                  <img src={src} alt="" className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-80" />
-                  <div aria-hidden className="pointer-events-none absolute inset-0 bg-black/25" />
-                </>
-              );
-            }
-            return gradient ? (
-              <div aria-hidden className="pointer-events-none absolute inset-0 opacity-60" style={{ backgroundImage: gradient }} />
-            ) : null;
-          })()}
+      <div className="relative shrink-0">
+        <div className="relative h-40 w-full overflow-hidden border-b border-line md:h-32">
+          {bannerSrc ? (
+            <img src={bannerSrc} alt="" className="absolute inset-0 h-full w-full object-cover" />
+          ) : gradient ? (
+            <div aria-hidden className="absolute inset-0" style={{ backgroundImage: gradient }} />
+          ) : (
+            <div
+              aria-hidden
+              className="absolute inset-0 opacity-50"
+              style={{ backgroundImage: "linear-gradient(135deg, var(--accent), var(--panel))" }}
+            />
+          )}
+          <div
+            aria-hidden
+            className="absolute inset-0"
+            style={{ backgroundImage: "linear-gradient(to bottom, rgba(0,0,0,0.55), rgba(0,0,0,0.1) 40%, rgba(0,0,0,0.35))" }}
+          />
           <button
             type="button"
             onClick={() => setMenu((m) => !m)}
             aria-haspopup="menu"
             aria-expanded={menu}
-            className="relative flex h-12 w-full items-center gap-2 border-b border-line px-4 text-left hover:bg-hover/30"
+            className="absolute inset-x-0 top-0 flex items-center gap-2 px-3 py-3 text-left text-white"
           >
-            <span className="min-w-0 flex-1 truncate font-display text-[0.9375rem] font-semibold tracking-tight">
+            <GuildIcon guild={guild} size={26} className="shrink-0 rounded-lg" />
+            <span className="min-w-0 flex-1 truncate font-display text-base font-semibold tracking-tight drop-shadow">
               {guild.name}
             </span>
-            <ChevronDown className={clsx("size-4 shrink-0 text-muted transition-transform", menu && "rotate-180")} />
+            <ChevronDown className={clsx("size-4 shrink-0 drop-shadow transition-transform", menu && "rotate-180")} />
           </button>
         </div>
         {menu && (

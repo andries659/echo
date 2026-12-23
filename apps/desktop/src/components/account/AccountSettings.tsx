@@ -11,6 +11,9 @@ import { StatusEmoji } from "../presence/StatusIcon";
 import { Avatar, Banner } from "../ui/Avatar";
 import { EmojiPicker } from "../chat/EmojiPicker";
 import { Button, Field, FormError } from "../ui/Field";
+import { useLive } from "../../stores/live";
+import { TagBadge } from "../guild/TagBadge";
+import { roleColor } from "../../lib/permissions";
 
 const PASSWORD_MIN = 8;
 const BIO_MAX = 190;
@@ -30,6 +33,7 @@ export function AccountSettings() {
         key={`${me.id}:${me.username}:${me.display_name}:${me.status_text}:${me.status_emoji}:${me.bio}`}
         me={me}
       />
+      <ServerTagPicker me={me} />
       <Email me={me} />
       <Password />
       <DeleteAccount />
@@ -44,6 +48,60 @@ function Block({ title, desc, children }: { title: string; desc?: string; childr
       {desc && <p className="mt-0.5 text-sm text-muted">{desc}</p>}
       <div className="mt-4">{children}</div>
     </section>
+  );
+}
+
+// ─────────────────────────── server tag ───────────────────────────
+
+/** The one tag you wear beside your name everywhere, from any community you're in. */
+function ServerTagPicker({ me }: { me: SelfUser }) {
+  const guilds = useLive((s) => s.guilds);
+  const [busy, setBusy] = useState(false);
+  const choices = Object.values(guilds).flatMap((g) =>
+    (g.tags ?? []).filter((t) => t.enabled !== false).map((t) => ({ tag: t, guildId: g.id, guild: g.name })),
+  );
+
+  const wear = async (guildId: string, id: string | null) => {
+    setBusy(true);
+    try {
+      useLive.getState().putMember(guildId, await api.equipGuildTag(guildId, id));
+    } catch (e) {
+      toast.error(e instanceof IpcError ? e.message : String(e));
+    }
+    setBusy(false);
+  };
+  const style = (on: boolean) =>
+    clsx(
+      "flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm font-medium ring-1 disabled:opacity-50",
+      on ? "bg-hover ring-accent" : "ring-line hover:bg-hover",
+    );
+
+  return (
+    <Block title="Server tag" desc="Shows beside your name everywhere, including direct messages.">
+      {choices.length === 0 ? (
+        <p className="text-sm text-muted">None of your communities has a server tag yet.</p>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          <button type="button" disabled={busy} aria-pressed={!me.tag} onClick={() => me.tag && void wear(me.tag.guild_id, null)} className={style(!me.tag)}>
+            None
+          </button>
+          {choices.map(({ tag, guildId, guild }) => (
+            <button
+              key={tag.id}
+              type="button"
+              disabled={busy}
+              aria-pressed={me.tag?.id === tag.id}
+              onClick={() => void wear(guildId, tag.id)}
+              className={style(me.tag?.id === tag.id)}
+            >
+              <TagBadge badge={tag.badge} className="size-4" color={roleColor(tag.color ?? null) ?? undefined} />
+              {tag.name}
+              <span className="text-xs font-normal text-faint">{guild}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </Block>
   );
 }
 

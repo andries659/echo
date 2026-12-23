@@ -1,4 +1,4 @@
-import { useRef, type PointerEvent as ReactPointerEvent } from "react";
+import { useRef, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 
 /**
  * Long press (a finger or pen held still) as an alternative to right click.
@@ -35,7 +35,7 @@ export function useLongPress(onLongPress: (at: { x: number; y: number }) => void
     onPointerUp: cancel,
     onPointerCancel: cancel,
     onPointerLeave: cancel,
-    onClickCapture: (e: React.MouseEvent) => {
+    onClickCapture: (e: ReactMouseEvent) => {
       if (!fired.current) return;
       fired.current = false;
       e.preventDefault();
@@ -45,7 +45,7 @@ export function useLongPress(onLongPress: (at: { x: number; y: number }) => void
 }
 
 /** Right click (or the menu key) as a position for a context menu. */
-export function contextMenuAt(e: React.MouseEvent): { x: number; y: number } {
+export function contextMenuAt(e: ReactMouseEvent): { x: number; y: number } {
   e.preventDefault();
   return { x: e.clientX, y: e.clientY };
 }

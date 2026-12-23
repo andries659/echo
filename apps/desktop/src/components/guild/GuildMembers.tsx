@@ -1,7 +1,7 @@
 import { Crown, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { roleNameStyle, topIcon } from "../../lib/permissions";
-import { MemberTag, RoleIcon } from "./RoleIcon";
+import { RoleIcon, UserTagChip } from "./RoleIcon";
 import type { Guild, GuildMember, Role } from "../../lib/types";
 import { useMe } from "../../stores/auth";
 import { memberName, useLive } from "../../stores/live";
@@ -133,7 +133,7 @@ function MemberRow({ guild, m, faded }: { guild: Guild; m: GuildMember; faded: b
               {memberName(m, user)}
             </span>
             {topIcon(guild, m.roles) && <RoleIcon role={topIcon(guild, m.roles)!} className="text-sm" />}
-            <MemberTag guildId={guild.id} userId={user.id} />
+            <UserTagChip user={user} />
             {guild.owner_id === user.id && <Crown aria-label="Owner" className="size-3.5 shrink-0 text-idle" />}
           </span>
           <CustomStatus user={user} className="block truncate text-xs text-faint" />

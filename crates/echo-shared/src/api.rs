@@ -126,6 +126,8 @@ pub struct SelfUser {
     /// you as offline.
     #[serde(default)]
     pub presence_pref: PresenceStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<UserTag>,
 }
 
 /// `PATCH /users/@me`. Omitted fields are unchanged; an empty string clears
@@ -155,6 +157,16 @@ pub struct AccountDeleteRequest {
     pub password: String,
 }
 
+/// The tag someone wears beside their name everywhere, DMs included.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UserTag {
+    pub id: Snowflake,
+    pub guild_id: Snowflake,
+    pub name: String,
+    pub color: Option<u32>,
+    pub badge: Option<String>,
+}
+
 /// What other people can see about a user. Never includes email.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PublicUser {
@@ -169,6 +181,8 @@ pub struct PublicUser {
     /// Set when the account was deleted; name fields are then placeholders.
     #[serde(default)]
     pub deleted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<UserTag>,
 }
 
 /// `GET /users/{id}`: a profile as seen by the caller.

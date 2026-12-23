@@ -14,6 +14,7 @@ import { NewDmDialog } from "../home/NewDmDialog";
 import { GuildNav } from "../guild/GuildSidebar";
 import { VoiceBar } from "../voice/VoiceBar";
 import { UserPanel } from "./UserPanel";
+import { UserTagChip } from "../guild/RoleIcon";
 
 /**
  * Second column. On Home it lists Friends and your direct messages, newest
@@ -167,8 +168,11 @@ function HomeNav() {
                 >
                   <PresenceAvatar user={d.recipient} size={32} />
                   <span className="min-w-0 flex-1 leading-tight">
-                    <span className={clsx("block truncate text-[0.9375rem]", unread ? "font-semibold" : "font-medium")}>
-                      {nameOf(d.recipient)}
+                    <span className="flex items-center gap-1">
+                      <span className={clsx("truncate text-[0.9375rem]", unread ? "font-semibold" : "font-medium")}>
+                        {nameOf(d.recipient)}
+                      </span>
+                      <UserTagChip user={d.recipient} />
                     </span>
                     <CustomStatus user={d.recipient} className="block truncate text-xs text-faint" />
                   </span>

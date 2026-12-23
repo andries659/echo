@@ -489,7 +489,6 @@ function OverviewSection({ guild, owner, onGone }: { guild: Guild; owner: boolea
 function ServerTagEditor({ guild }: { guild: Guild }) {
   const me = useMe();
   const tag = guild.tags?.[0];
-  const member = useLive((s) => (me ? s.members[guild.id]?.byId[me.id] : undefined));
   const canEdit = has(guild.permissions, "MANAGE_GUILD");
   const [name, setName] = useState(tag?.name ?? "");
   const [badge, setBadge] = useState<string>(tag?.badge ?? TAG_BADGES[0]);
@@ -529,7 +528,7 @@ function ServerTagEditor({ guild }: { guild: Guild }) {
     if (!tag) return;
     setError(null);
     try {
-      const next = member?.tag_id === tag.id ? null : tag.id;
+      const next = me?.tag?.id === tag.id ? null : tag.id;
       useLive.getState().putMember(guild.id, await api.equipGuildTag(guild.id, next));
     } catch (err) {
       setError(errText(err));
@@ -646,11 +645,11 @@ function ServerTagEditor({ guild }: { guild: Guild }) {
             </span>
           </div>
           <Button
-            tone={member?.tag_id === tag.id ? "ghost" : "primary"}
+            tone={me?.tag?.id === tag.id ? "ghost" : "primary"}
             className="h-8 px-3"
             onClick={() => void adopt()}
           >
-            {member?.tag_id === tag.id ? "Remove tag" : "Adopt tag"}
+            {me?.tag?.id === tag.id ? "Remove tag" : "Adopt tag"}
           </Button>
         </div>
       )}

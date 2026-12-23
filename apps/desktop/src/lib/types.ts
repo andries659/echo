@@ -63,6 +63,7 @@ export interface AppInfo {
 // ── Auth (mirrors echo-client::session::AuthStatus and echo-shared::api) ──
 
 export interface SelfUser {
+  tag?: UserTag | null;
   id: string;
   email: string;
   username: string;
@@ -154,6 +155,7 @@ export interface UpdateProfileRequest {
 // ── Friends, DMs, messages (mirrors echo-shared::api / ::gateway) ──
 
 export interface PublicUser {
+  tag?: UserTag | null;
   id: string;
   username: string;
   display_name: string | null;
@@ -415,6 +417,15 @@ export interface Guild {
   stickers?: GuildSticker[];
   /** Labels members can equip beside their name here. */
   tags?: GuildTag[];
+}
+
+/** The tag someone wears beside their name everywhere. */
+export interface UserTag {
+  id: string;
+  guild_id: string;
+  name: string;
+  color?: number | null;
+  badge?: string | null;
 }
 
 export interface GuildTag {

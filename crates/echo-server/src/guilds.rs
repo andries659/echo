@@ -376,8 +376,19 @@ pub async fn announce_member(state: &AppState, guild_id: i64, user: i64) -> AppR
     Ok(())
 }
 
+/// Someone's worn tag may have changed: tell everyone who can see them.
+pub async fn announce_wearer(state: &AppState, user: i64) -> AppResult<()> {
+    // Deleted accounts aren't found, and were announced already.
+    if let Some(row) = store::users::find_by_id(&state.db, user).await? {
+        crate::routes::users::broadcast_profile(state, &row).await?;
+    }
+    Ok(())
+}
+
 /// Someone is no longer in the guild: tell them, and tell everyone else.
 pub async fn announce_departure(state: &AppState, guild_id: i64, user: i64) -> AppResult<()> {
+    // Their tag may have come from here.
+    announce_wearer(state, user).await?;
     state.hub.dispatch(user, Event::GuildDelete { id: Snowflake(guild_id) });
     let ids = store::guilds::member_ids(&state.db, guild_id).await?;
     state.hub.dispatch_many(

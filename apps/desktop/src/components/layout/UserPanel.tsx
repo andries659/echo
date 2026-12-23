@@ -10,6 +10,7 @@ import { useVoiceStates } from "../../stores/voiceStates";
 import { IconButton } from "../ui/IconButton";
 import { PresenceAvatar, StatusEmoji } from "../presence/StatusIcon";
 import { StatusMenu } from "../presence/StatusMenu";
+import { UserTagChip } from "../guild/RoleIcon";
 
 /**
  * Bottom-left panel: who you're signed in as and how you appear to others.
@@ -48,8 +49,9 @@ export function UserPanel() {
       >
         <PresenceAvatar user={me} size={32} label={badgeLabel} />
         <span className="min-w-0 leading-tight">
-          <span className="block truncate text-sm font-semibold">
-            {displayName(me)}
+          <span className="flex items-center gap-1">
+            <span className="truncate text-sm font-semibold">{displayName(me)}</span>
+            <UserTagChip user={me} />
           </span>
           <span
             className="block truncate text-xs text-muted"

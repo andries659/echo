@@ -16,6 +16,7 @@ import { ConnectionPill } from "../ui/ConnectionPill";
 import { IconButton } from "../ui/IconButton";
 import { channelIcon } from "../guild/ChannelIcon";
 import { MobileGuildDrawer } from "./MobileGuildDrawer";
+import { UserTagChip } from "../guild/RoleIcon";
 
 export function MainPane() {
   const show = usePrefs((s) => s.prefs!.show_member_sidebar);
@@ -84,6 +85,7 @@ export function MainPane() {
               <h1 className="truncate font-display text-[1.0625rem] font-semibold tracking-tight">
                 {nameOf(dm.recipient)}
               </h1>
+              <UserTagChip user={dm.recipient} />
             </ProfileTrigger>
           ) : (
             <>
@@ -91,6 +93,7 @@ export function MainPane() {
               <h1 className="truncate font-display text-[1.0625rem] font-semibold tracking-tight">
                 {nameOf(dm.recipient)}
               </h1>
+              <UserTagChip user={dm.recipient} />
             </>
           )
         ) : (
@@ -177,12 +180,14 @@ function LiveBanner() {
 function channelTarget(guild: Guild, c: GuildChannel): ChatTarget {
   const canSend = has(c.permissions, "SEND_MESSAGES");
   const canRead = has(c.permissions, "READ_HISTORY");
+  const Icon = channelIcon(c.kind);
   return {
     id: c.id,
     lastMessageId: c.last_message_id,
     logLabel: `Messages in #${c.name}`,
     composerLabel: `Message #${c.name}`,
-    placeholder: `Message #${c.name}`,
+    placeholder: c.kind === "forum" ? "Start a new post" : `Message #${c.name}`,
+    forum: c.kind === "forum",
     blocked: canSend ? null : "You don't have permission to send messages in this channel.",
     canModerate: has(c.permissions, "MANAGE_MESSAGES"),
     guildId: guild.id,
@@ -194,7 +199,7 @@ function channelTarget(guild: Guild, c: GuildChannel): ChatTarget {
     start: !canRead ? null : (
       <div className="px-4 pt-8 pb-4">
         <span className="grid size-16 place-items-center rounded-full bg-hover">
-          <Hash className="size-8 text-muted" />
+          <Icon className="size-8 text-muted" />
         </span>
         <h2 className="mt-3 font-display text-2xl font-semibold tracking-tight">Welcome to #{c.name}</h2>
         <p className="mt-1 text-sm text-muted">

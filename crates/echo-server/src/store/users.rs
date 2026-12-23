@@ -1,6 +1,6 @@
 use crate::db::Db;
 use crate::media;
-use echo_shared::api::{PresenceStatus, PublicUser, SelfUser};
+use echo_shared::api::{PresenceStatus, PublicUser, SelfUser, UserTag};
 use echo_shared::Snowflake;
 use sqlx::any::AnyRow;
 use sqlx::Row;
@@ -20,6 +20,8 @@ pub struct UserRow {
     pub banner_key: Option<String>,
     /// 0 online, 1 idle, 2 dnd, 3 invisible.
     pub presence_pref: i64,
+    /// The tag they wear, only while it's enabled and they're still a member.
+    pub tag: Option<UserTag>,
 }
 
 const COLS: &str = "id, email, username, display_name, password_hash, avatar_key, \
@@ -40,6 +42,7 @@ impl UserRow {
             bio: r.try_get("bio")?,
             banner_key: r.try_get("banner_key")?,
             presence_pref: r.try_get("presence_pref")?,
+            tag: tag_from_row(r, "")?,
         })
     }
 
@@ -52,6 +55,7 @@ impl UserRow {
             status_text: self.status_text.clone(),
             status_emoji: self.status_emoji.clone(),
             deleted: false,
+            tag: self.tag.clone(),
         }
     }
 
@@ -68,6 +72,7 @@ impl UserRow {
             bio: self.bio.clone(),
             banner_url: self.banner_key.as_deref().map(media::url),
             presence_pref: PresenceStatus::from_db(self.presence_pref),
+            tag: self.tag.clone(),
         }
     }
 }
@@ -76,7 +81,7 @@ impl UserRow {
 /// and named `{prefix}id`, `{prefix}username`, … so they can sit beside
 /// other tables' columns in a join.
 pub fn public_cols(alias: &str, prefix: &str) -> String {
-    [
+    let cols = [
         "id",
         "username",
         "display_name",
@@ -88,7 +93,39 @@ pub fn public_cols(alias: &str, prefix: &str) -> String {
     .iter()
     .map(|c| format!("{alias}.{c} AS {prefix}{c}"))
     .collect::<Vec<_>>()
-    .join(", ")
+    .join(", ");
+    format!("{cols}, {}", tag_cols(alias, prefix))
+}
+
+/// The worn tag of the `users` row called `alias`, as extra columns. All are
+/// NULL if the tag is gone or switched off, or they left its community.
+fn tag_cols(alias: &str, prefix: &str) -> String {
+    ["id", "guild_id", "name", "color", "badge"]
+        .iter()
+        .map(|c| {
+            format!(
+                "(SELECT gt.{c} FROM guild_members gtm \
+                 JOIN guild_tags gt ON gt.id = gtm.tag_id \
+                 WHERE gtm.user_id = {alias}.id AND gt.enabled = 1 \
+                 ORDER BY gt.id DESC LIMIT 1) AS {prefix}tag_{c}"
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn tag_from_row(r: &AnyRow, prefix: &str) -> Result<Option<UserTag>, sqlx::Error> {
+    let col = |c: &str| format!("{prefix}tag_{c}");
+    let Some(id) = r.try_get::<Option<i64>, _>(col("id").as_str())? else {
+        return Ok(None);
+    };
+    Ok(Some(UserTag {
+        id: Snowflake(id),
+        guild_id: Snowflake(r.try_get(col("guild_id").as_str())?),
+        name: r.try_get(col("name").as_str())?,
+        color: r.try_get::<Option<i64>, _>(col("color").as_str())?.filter(|c| *c > 0).map(|c| c as u32),
+        badge: r.try_get(col("badge").as_str())?,
+    }))
 }
 
 /// Read a `PublicUser` selected with [`public_cols`].
@@ -104,6 +141,7 @@ pub fn public_from_row(r: &AnyRow, prefix: &str) -> Result<PublicUser, sqlx::Err
         status_text: r.try_get(col("status_text").as_str())?,
         status_emoji: r.try_get(col("status_emoji").as_str())?,
         deleted: deleted_at.is_some(),
+        tag: if deleted_at.is_some() { None } else { tag_from_row(r, prefix)? },
     })
 }
 
@@ -136,8 +174,9 @@ pub async fn profile_extras(
 }
 
 pub async fn find_by_username(db: &Db, username: &str) -> Result<Option<UserRow>, sqlx::Error> {
+    let tag = tag_cols("users", "");
     let q = format!(
-        "SELECT {COLS} FROM users WHERE lower(username) = lower($1) AND deleted_at IS NULL"
+        "SELECT {COLS}, {tag} FROM users WHERE lower(username) = lower($1) AND deleted_at IS NULL"
     );
     sqlx::query(&q)
         .bind(username)
@@ -295,7 +334,8 @@ pub async fn insert(db: &Db, u: NewUser<'_>) -> Result<(), sqlx::Error> {
 
 /// Active (not deleted) user by email; `email` must already be normalised.
 pub async fn find_by_email(db: &Db, email: &str) -> Result<Option<UserRow>, sqlx::Error> {
-    let q = format!("SELECT {COLS} FROM users WHERE email = $1 AND deleted_at IS NULL");
+    let tag = tag_cols("users", "");
+    let q = format!("SELECT {COLS}, {tag} FROM users WHERE email = $1 AND deleted_at IS NULL");
     sqlx::query(&q)
         .bind(email)
         .fetch_optional(&db.pool)
@@ -306,7 +346,8 @@ pub async fn find_by_email(db: &Db, email: &str) -> Result<Option<UserRow>, sqlx
 }
 
 pub async fn find_by_id(db: &Db, id: i64) -> Result<Option<UserRow>, sqlx::Error> {
-    let q = format!("SELECT {COLS} FROM users WHERE id = $1 AND deleted_at IS NULL");
+    let tag = tag_cols("users", "");
+    let q = format!("SELECT {COLS}, {tag} FROM users WHERE id = $1 AND deleted_at IS NULL");
     sqlx::query(&q)
         .bind(id)
         .fetch_optional(&db.pool)
@@ -410,7 +451,7 @@ pub async fn set_media(
 pub async fn media_in_use(db: &Db, key: &str) -> Result<bool, sqlx::Error> {
     let r = sqlx::query(
         "SELECT id FROM users WHERE avatar_key = $1 OR banner_key = $1 \
-         UNION ALL SELECT id FROM guilds WHERE icon_key = $1 \
+         UNION ALL SELECT id FROM guilds WHERE icon_key = $1 OR banner_key = $1 \
          UNION ALL SELECT id FROM roles WHERE icon_key = $1 \
          UNION ALL SELECT id FROM guild_emojis WHERE image_key = $1 \
          UNION ALL SELECT id FROM guild_stickers WHERE image_key = $1 \

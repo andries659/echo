@@ -11,6 +11,7 @@ import { PresenceAvatar } from "../presence/StatusIcon";
 import { Button } from "../ui/Field";
 import { IconButton } from "../ui/IconButton";
 import { ProfileTrigger } from "../profile/ProfilePopover";
+import { UserTagChip } from "../guild/RoleIcon";
 
 export type FriendsTab = "all" | "pending" | "blocked" | "add";
 
@@ -146,7 +147,10 @@ function FriendRow({ rel }: { rel: Relationship }) {
       <ProfileTrigger userId={u.id} className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left">
         <PresenceAvatar user={u} size={36} hideStatus={rel.kind !== "friend"} />
         <span className="min-w-0">
-          <span className="block truncate font-semibold">{nameOf(u)}</span>
+          <span className="flex items-center gap-1">
+            <span className="truncate font-semibold">{nameOf(u)}</span>
+            <UserTagChip user={u} />
+          </span>
           <span className="block truncate text-[0.8125rem] text-muted">{subtitle}</span>
         </span>
       </ProfileTrigger>

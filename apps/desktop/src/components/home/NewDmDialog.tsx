@@ -2,6 +2,7 @@ import { Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { nameOf, relationshipsOf, useLive } from "../../stores/live";
 import { PresenceAvatar } from "../presence/StatusIcon";
+import { UserTagChip } from "../guild/RoleIcon";
 
 /** Pick a friend to message. Opens the existing conversation if there is one. */
 export function NewDmDialog({ onClose }: { onClose: () => void }) {
@@ -74,7 +75,10 @@ export function NewDmDialog({ onClose }: { onClose: () => void }) {
               >
                 <PresenceAvatar user={r.user} size={32} />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate font-medium">{nameOf(r.user)}</span>
+                  <span className="flex items-center gap-1">
+                    <span className="truncate font-medium">{nameOf(r.user)}</span>
+                    <UserTagChip user={r.user} />
+                  </span>
                   <span className="block truncate text-xs text-faint">@{r.user.username}</span>
                 </span>
                 {busy === r.user.id && <span className="text-xs text-faint">Opening…</span>}

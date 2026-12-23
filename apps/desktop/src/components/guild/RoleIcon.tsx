@@ -2,9 +2,10 @@ import clsx from "clsx";
 import { useState } from "react";
 import { mediaSrc } from "../../lib/ipc";
 import { roleColor, topIcon } from "../../lib/permissions";
-import type { Role } from "../../lib/types";
+import type { PublicUser, Role } from "../../lib/types";
 import { useLive } from "../../stores/live";
 import { TagBadge } from "./TagBadge";
+import { useMe } from "../../stores/auth";
 
 /** A role's icon, a picture or an emoji, sized to sit beside text. Draws nothing if the role has none. */
 export function RoleIcon({ role, className }: { role: Pick<Role, "name" | "icon_url" | "icon_emoji">; className?: string }) {
@@ -54,19 +55,21 @@ export function useMemberColorRole(guildId?: string, userId?: string): Role | un
   });
 }
 
-/** The tag someone equipped in this community, drawn as a small chip. */
-export function MemberTag({ guildId, userId, className }: { guildId: string; userId: string; className?: string }) {
-  const tag = useLive((s) => {
-    const g = s.guilds[guildId];
-    const m = s.members[guildId]?.byId[userId];
-    return g && m?.tag_id ? g.tags?.find((t) => t.id === m.tag_id) : undefined;
-  });
-  if (!tag || tag.enabled === false) return null;
+/**
+ * The tag someone wears, drawn as a small chip. It's theirs, not the
+ * community's, so it shows the same everywhere, DMs included.
+ */
+export function UserTagChip({ user, className }: { user: Pick<PublicUser, "id" | "tag">; className?: string }) {
+  const me = useMe();
+  const live = useLive((s) => s.users[user.id]);
+  // Your own changes arrive on your account; other people's in the live list.
+  const tag = me?.id === user.id ? me.tag : (live ?? user).tag;
+  if (!tag) return null;
   const color = roleColor(tag.color ?? null);
   return (
     <span
       className={clsx(
-        "inline-flex max-w-24 shrink-0 items-center gap-1 truncate rounded px-1.5 py-px text-[0.6875rem] font-semibold leading-4",
+        "inline-flex max-w-24 shrink-0 items-center gap-1 rounded px-1.5 py-px text-[0.6875rem] font-semibold leading-4",
         className,
       )}
       style={color ? { color, backgroundColor: `${color}26` } : { backgroundColor: "var(--hover)" }}

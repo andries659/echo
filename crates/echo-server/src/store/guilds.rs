@@ -272,6 +272,18 @@ pub async fn delete_tag(db: &Db, guild: i64, id: i64) -> Result<(), sqlx::Error>
     Ok(())
 }
 
+/// Everyone in the guild wearing `tag`, or any of its tags.
+pub async fn tag_wearers(db: &Db, guild: i64, tag: Option<i64>) -> Result<Vec<i64>, sqlx::Error> {
+    let rows = sqlx::query(
+        "SELECT user_id FROM guild_members WHERE guild_id = $1 AND tag_id IS NOT NULL AND tag_id = COALESCE($2, tag_id)",
+    )
+    .bind(guild)
+    .bind(tag)
+    .fetch_all(&db.pool)
+    .await?;
+    rows.iter().map(|r| r.try_get("user_id")).collect()
+}
+
 /// Equip (or clear) a member's tag. Returns false if the tag isn't in the guild.
 pub async fn set_member_tag(db: &Db, guild: i64, user: i64, tag: Option<i64>) -> Result<bool, sqlx::Error> {
     if let Some(t) = tag {
@@ -284,6 +296,11 @@ pub async fn set_member_tag(db: &Db, guild: i64, user: i64, tag: Option<i64>) ->
             return Ok(false);
         }
     }
+    // You wear one tag everywhere, so take off any other first.
+    sqlx::query("UPDATE guild_members SET tag_id = NULL WHERE user_id = $1")
+        .bind(user)
+        .execute(&db.pool)
+        .await?;
     sqlx::query("UPDATE guild_members SET tag_id = $1 WHERE guild_id = $2 AND user_id = $3")
         .bind(tag)
         .bind(guild)

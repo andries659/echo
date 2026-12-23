@@ -1,6 +1,6 @@
 import { appActive } from "../../lib/notifier";
 import clsx from "clsx";
-import { AlertCircle, CornerUpLeft, FileText, Paperclip, Pencil, RotateCw, SendHorizontal, Smile, SmilePlus, Trash2, X } from "lucide-react";
+import { AlertCircle, ArrowLeft, CornerUpLeft, FileText, MessagesSquare, Paperclip, Pencil, RotateCw, SendHorizontal, Smile, SmilePlus, Trash2, X } from "lucide-react";
 import {
   forwardRef,
   Fragment,
@@ -31,7 +31,7 @@ import { MessageText } from "./MessageText";
 import { useUploads } from "./useUploads";
 import { CustomEmoji } from "./CustomEmoji";
 import { EmojiInfo } from "./EmojiInfo";
-import { MemberRoleIcon, MemberTag, useMemberColorRole } from "../guild/RoleIcon";
+import { MemberRoleIcon, UserTagChip, useMemberColorRole } from "../guild/RoleIcon";
 import { roleNameStyle } from "../../lib/permissions";
 import { EmojiPicker, StickerImage } from "./EmojiPicker";
 import { ReactionBar } from "./Reactions";
@@ -101,6 +101,8 @@ export interface ChatTarget {
   start: ReactNode;
   /** Shown above the messages when history can't be read. */
   notice?: string;
+  /** A forum: top-level messages are posts and replies are their comments. */
+  forum?: boolean;
 }
 
 export function dmTarget(dm: DmChannel): ChatTarget {
@@ -129,11 +131,28 @@ export function ChatView({ target }: { target: ChatTarget }) {
   const prevHeight = useRef<number | null>(null);
   const items = channel?.items ?? [];
   const [replyTo, setReplyTo] = useState<ChatItem | null>(null);
+  // A forum shows its posts first; one is opened as a thread.
+  const [openPost, setOpenPost] = useState<string | null>(null);
+  const posts = useMemo(() => (target.forum ? forumPosts(items) : []), [items, target.forum]);
+  const open = openPost ? posts.find((p) => p.post.id === openPost) : undefined;
+  const inThread = Boolean(target.forum && open);
+  const threadItems = open ? [open.post, ...open.replies].sort((a, b) => timeOf(a) - timeOf(b)) : [];
 
-  // Stick to the bottom as messages arrive, unless reading back.
+  const openThread = (post: ChatItem) => {
+    atBottom.current = true;
+    setOpenPost(post.id);
+  };
+  const closeThread = () => {
+    setOpenPost(null);
+    setReplyTo(null);
+  };
+
+  // Stick to the bottom as messages arrive, unless reading back (or reading
+  // the forum's post list, which shouldn't jump around).
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
+    if (target.forum && !inThread) return;
     if (prevHeight.current !== null) {
       // Older page prepended: keep the same message under the eye.
       el.scrollTop += el.scrollHeight - prevHeight.current;
@@ -160,6 +179,13 @@ export function ChatView({ target }: { target: ChatTarget }) {
   useEffect(() => {
     atBottom.current = true;
   }, [dm.id]);
+
+  // Opening a post lands on its newest comment.
+  useLayoutEffect(() => {
+    if (!inThread) return;
+    const el = scroller.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [openPost, inThread]);
 
   // Mark read while it's on screen and the window has focus (never from an old window).
   const visible = usePaneVisible();
@@ -191,6 +217,22 @@ export function ChatView({ target }: { target: ChatTarget }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {inThread && open && (
+        <div className="flex h-11 shrink-0 items-center gap-1.5 border-b border-line px-2">
+          <button
+            type="button"
+            onClick={closeThread}
+            aria-label="Back to posts"
+            className="grid size-8 place-items-center rounded-md text-muted hover:bg-hover hover:text-fg"
+          >
+            <ArrowLeft className="size-4" />
+          </button>
+          <span className="min-w-0 flex-1 truncate text-sm font-semibold">{titleOf(open.post)}</span>
+          <span className="shrink-0 text-xs text-faint">
+            {open.replies.length} {open.replies.length === 1 ? "reply" : "replies"}
+          </span>
+        </div>
+      )}
       <div
         ref={scroller}
         onScroll={onScroll}
@@ -198,7 +240,7 @@ export function ChatView({ target }: { target: ChatTarget }) {
         role="log"
         aria-label={target.logLabel}
       >
-        {channel?.loaded && !channel.hasMore && target.start}
+        {!target.forum && channel?.loaded && !channel.hasMore && target.start}
         {target.notice && (
           <p className="mx-4 my-3 rounded-lg bg-hover/60 px-3 py-2 text-sm text-muted">{target.notice}</p>
         )}
@@ -219,7 +261,11 @@ export function ChatView({ target }: { target: ChatTarget }) {
             </Button>
           </div>
         )}
-        <MessageList items={items} target={target} onReply={setReplyTo} />
+        {target.forum && !inThread ? (
+          <ForumList items={items} onOpen={openThread} />
+        ) : (
+          <MessageList items={target.forum ? threadItems : items} target={target} onReply={setReplyTo} />
+        )}
       </div>
       {detached && (
         <div className="mx-4 mb-1 flex items-center gap-3 rounded-lg bg-accent/15 px-3 py-1.5 text-sm">
@@ -237,7 +283,12 @@ export function ChatView({ target }: { target: ChatTarget }) {
         </div>
       )}
       <TypingLine channelId={dm.id} />
-      <Composer target={target} replyTo={replyTo} onCancelReply={() => setReplyTo(null)} />
+      <Composer
+        target={inThread ? { ...target, placeholder: "Reply to this post" } : target}
+        replyTo={replyTo}
+        replyToFallback={inThread ? (open?.post ?? null) : null}
+        onCancelReply={() => setReplyTo(null)}
+      />
     </div>
   );
 }
@@ -246,7 +297,10 @@ function ConversationStart({ dm }: { dm: DmChannel }) {
   return (
     <div className="px-4 pt-8 pb-4">
       <PresenceAvatar user={dm.recipient} size={72} />
-      <h2 className="mt-3 font-display text-2xl font-semibold tracking-tight">{nameOf(dm.recipient)}</h2>
+      <h2 className="mt-3 flex items-center gap-2 font-display text-2xl font-semibold tracking-tight">
+          {nameOf(dm.recipient)}
+          <UserTagChip user={dm.recipient} />
+        </h2>
       <p className="mt-1 text-sm text-muted">
         This is the beginning of your conversation with{" "}
         <span className="font-medium text-fg">@{dm.recipient.username}</span>.
@@ -299,6 +353,102 @@ function MessageList({
         );
       })}
     </ol>
+  );
+}
+
+/** One forum post and every message that replies to it (directly or deeper). */
+interface ForumPost {
+  post: ChatItem;
+  replies: ChatItem[];
+}
+
+/** Group a channel's messages into posts: a reply belongs to the post at the top of its chain. */
+function forumPosts(items: ChatItem[]): ForumPost[] {
+  const byId = new Map(items.map((m) => [m.id, m]));
+  const rootOf = (m: ChatItem): ChatItem => {
+    let cur = m;
+    const seen = new Set<string>();
+    while (cur.reply_to && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      const parent = byId.get(cur.reply_to.id);
+      if (!parent) break;
+      cur = parent;
+    }
+    return cur;
+  };
+  const posts = new Map<string, ForumPost>();
+  for (const m of items) {
+    const root = m.reply_to ? rootOf(m) : m;
+    const entry = posts.get(root.id) ?? { post: root, replies: [] };
+    if (root.id === m.id) entry.post = m;
+    else entry.replies.push(m);
+    posts.set(root.id, entry);
+  }
+  return [...posts.values()].sort((a, b) => timeOf(b.post) - timeOf(a.post));
+}
+
+/** A post's name: its first line, or what it carries. */
+function titleOf(m: ChatItem): string {
+  const first = m.content.split("\n")[0].trim();
+  if (first) return first;
+  if (m.sticker) return m.sticker.name;
+  if (m.attachments?.length) return m.attachments[0].filename;
+  return "Post";
+}
+
+/** Everything after the first line. */
+function bodyOf(m: ChatItem): string {
+  return m.content.split("\n").slice(1).join("\n").trim();
+}
+
+/** The forum's posts as cards, newest first. */
+function ForumList({ items, onOpen }: { items: ChatItem[]; onOpen: (post: ChatItem) => void }) {
+  const posts = useMemo(() => forumPosts(items), [items]);
+  if (posts.length === 0) {
+    return (
+      <div className="grid place-items-center px-6 py-16 text-center">
+        <div className="max-w-sm">
+          <MessagesSquare className="mx-auto mb-3 size-8 text-faint" />
+          <p className="font-medium">No posts yet</p>
+          <p className="mt-1 text-sm text-muted">Write the first one in the box below.</p>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="p-3">
+      <h2 className="px-1 pb-2 text-xs font-semibold text-faint">Posts</h2>
+      <ul className="flex flex-col gap-2">
+        {posts.map(({ post, replies }) => {
+          const last = replies.length ? replies[replies.length - 1] : post;
+          const body = bodyOf(post);
+          return (
+            <li key={post.id}>
+              <button
+                type="button"
+                onClick={() => onOpen(post)}
+                className="flex w-full flex-col gap-1.5 rounded-xl bg-panel p-3 text-left ring-1 ring-line hover:bg-hover/60"
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <PresenceAvatar user={post.author} size={20} />
+                  <span className="truncate text-sm font-semibold">{titleOf(post)}</span>
+                </span>
+                {body && <span className="line-clamp-2 text-sm text-muted">{body}</span>}
+                <span className="flex min-w-0 items-center gap-1.5 text-xs text-faint">
+                  <span className="truncate">{nameOf(post.author)}</span>
+                  <span aria-hidden>·</span>
+                  <span className="shrink-0">
+                    {replies.length} {replies.length === 1 ? "reply" : "replies"}
+                  </span>
+                  <span aria-hidden>·</span>
+                  <span className="shrink-0">{stampLabel(timeOf(last))}</span>
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }
 
@@ -386,7 +536,7 @@ function MessageRow({
               <span style={nameStyle}>{nameOf(author)}</span>
             </ProfileTrigger>
             {target.guildId && <MemberRoleIcon guildId={target.guildId} userId={author.id} className="self-center text-sm" />}
-            {target.guildId && <MemberTag guildId={target.guildId} userId={author.id} className="self-center" />}
+            <UserTagChip user={author} className="self-center" />
             <time dateTime={new Date(time).toISOString()} title={fullFmt.format(time)} className="text-xs text-faint">
               {m.pending
                 ? "Sending…"
@@ -696,10 +846,13 @@ function TypingLine({ channelId }: { channelId: string }) {
 function Composer({
   target: dm,
   replyTo,
+  replyToFallback,
   onCancelReply,
 }: {
   target: ChatTarget;
   replyTo: ChatItem | null;
+  /** Sent as the reply when `replyTo` is empty, e.g. comments in a forum thread. */
+  replyToFallback?: ChatItem | null;
   onCancelReply: () => void;
 }) {
   const myId = useMe()?.id;
@@ -827,8 +980,9 @@ function Composer({
     let content = trimmed ? tokenize(trimmed, withTyped(trimmed, picks.current, pool)) : "";
     content = tokenizeEmoji(content, guildEmoji);
     if (emojiData) content = expandShortcodes(content, emojiData);
-    const reply: ReplyRef | undefined = replyTo
-      ? { id: replyTo.id, author: replyTo.author, content: replyTo.content.slice(0, 140), deleted: false }
+    const to = replyTo ?? replyToFallback;
+    const reply: ReplyRef | undefined = to
+      ? { id: to.id, author: to.author, content: to.content.slice(0, 140), deleted: false }
       : undefined;
     useLive.getState().send(dm.id, content, reply, uploads.ready);
     uploads.clear();
