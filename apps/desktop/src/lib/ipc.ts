@@ -4,6 +4,7 @@
 import { convertFileSrc, invoke, type InvokeArgs, type InvokeOptions } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  ForumSettings,
   ServerCard,
   AppInfo,
   AuthStatus,
@@ -128,6 +129,10 @@ export const api = {
   relationshipRemove: (user_id: string) => call<void>("relationship_remove", { req: { user_id } }),
   block: (user_id: string) => call<Relationship>("user_block", { req: { user_id } }),
   profile: (user_id: string) => call<UserProfile>("user_profile", { req: { user_id } }),
+  createGroup: (recipient_ids: string[]) => call<DmChannel>("group_create", { req: { recipient_ids } }),
+  renameGroup: (group_id: string, name: string) => call<DmChannel>("group_rename", { req: { group_id, name } }),
+  addGroupMember: (group_id: string, user_id: string) => call<void>("group_add", { req: { group_id, user_id } }),
+  removeGroupMember: (group_id: string, user_id: string) => call<void>("group_remove", { req: { group_id, user_id } }),
   openDm: (user_id: string) => call<DmChannel>("dm_open", { req: { user_id } }),
   messages: (channel_id: string, opts: { around?: string; before?: string; after?: string; limit?: number } = {}) =>
     call<Message[]>("messages_list", { req: { channel_id, ...opts } }),
@@ -180,7 +185,8 @@ export const api = {
     reply_to?: string,
     attachments: string[] = [],
     sticker_id?: string,
-  ) => call<Message>("message_send", { req: { channel_id, content, nonce, reply_to, attachments, sticker_id } }),
+    tags: number[] = [],
+  ) => call<Message>("message_send", { req: { channel_id, content, nonce, reply_to, attachments, sticker_id, tags } }),
   /** The file goes to the core as raw bytes; it waits unsent until a message claims it. */
   uploadAttachment: (channel_id: string, filename: string, bytes: Uint8Array) =>
     call<Attachment>("attachment_upload", bytes, {
@@ -258,7 +264,7 @@ export const api = {
 
   createChannel: (guild_id: string, name: string, kind: ChannelKind, parent_id: string | null, topic?: string) =>
     call<Guild>("guild_channel_create", { req: { guild_id, name, kind, parent_id, topic } }),
-  updateChannel: (channel_id: string, text: boolean, fields: { name?: string; topic?: string }) =>
+  updateChannel: (channel_id: string, text: boolean, fields: { name?: string; topic?: string; forum?: ForumSettings }) =>
     call<Guild>("guild_channel_update", { req: { channel_id, text, ...fields } }),
   deleteChannel: (channel_id: string) => call<Guild>("guild_channel_delete", { req: { channel_id } }),
   reorderChannels: (guild_id: string, positions: ChannelPosition[]) =>

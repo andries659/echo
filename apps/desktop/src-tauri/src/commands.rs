@@ -441,6 +441,43 @@ pub async fn dm_open(state: State<'_, DesktopState>, req: UserArgs) -> IpcResult
 }
 
 #[derive(Deserialize)]
+pub struct GroupCreateArgs {
+    recipient_ids: Vec<Snowflake>,
+}
+
+#[derive(Deserialize)]
+pub struct GroupRenameArgs {
+    group_id: Snowflake,
+    name: String,
+}
+
+#[derive(Deserialize)]
+pub struct GroupMemberArgs {
+    group_id: Snowflake,
+    user_id: Snowflake,
+}
+
+#[tauri::command]
+pub async fn group_create(state: State<'_, DesktopState>, req: GroupCreateArgs) -> IpcResult<DmChannel> {
+    Ok(state.auth.manager().await.create_group(req.recipient_ids).await?)
+}
+
+#[tauri::command]
+pub async fn group_rename(state: State<'_, DesktopState>, req: GroupRenameArgs) -> IpcResult<DmChannel> {
+    Ok(state.auth.manager().await.rename_group(req.group_id, req.name).await?)
+}
+
+#[tauri::command]
+pub async fn group_add(state: State<'_, DesktopState>, req: GroupMemberArgs) -> IpcResult<()> {
+    Ok(state.auth.manager().await.add_group_member(req.group_id, req.user_id).await?)
+}
+
+#[tauri::command]
+pub async fn group_remove(state: State<'_, DesktopState>, req: GroupMemberArgs) -> IpcResult<()> {
+    Ok(state.auth.manager().await.remove_group_member(req.group_id, req.user_id).await?)
+}
+
+#[derive(Deserialize)]
 pub struct HistoryArgs {
     channel_id: Snowflake,
     around: Option<Snowflake>,
@@ -477,6 +514,8 @@ pub async fn messages_list(
 
 #[derive(Deserialize)]
 pub struct SendArgs {
+    #[serde(default)]
+    tags: Vec<u32>,
     channel_id: Snowflake,
     content: String,
     nonce: Option<String>,
@@ -505,7 +544,7 @@ pub async fn message_send(state: State<'_, DesktopState>, req: SendArgs) -> IpcR
         .auth
         .manager()
         .await
-        .send_message(req.channel_id, &content, req.nonce, req.reply_to, req.attachments, req.sticker_id)
+        .send_tagged(req.channel_id, &content, req.nonce, req.reply_to, req.attachments, req.sticker_id, req.tags)
         .await?)
 }
 

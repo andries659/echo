@@ -608,7 +608,16 @@ async fn update_channel(
         (Some(_), _) => None,
         (None, _) => row.topic.clone(),
     };
+    let forum = match req.forum {
+        Some(f) if row.kind == ChannelKind::Forum => {
+            Some(f.checked().map_err(|m| AppError::BadRequest(m.into()))?)
+        }
+        _ => None,
+    };
     store::guilds::update_channel(&state.db, id.0, &name, topic.as_deref()).await?;
+    if let Some(f) = &forum {
+        store::guilds::set_forum_settings(&state.db, id.0, f).await?;
+    }
     guilds::broadcast(&state, ctx.guild.id).await?;
     Ok(Json(guilds::guild_for(&state, ctx.guild.id, ctx.user).await?))
 }

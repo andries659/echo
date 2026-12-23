@@ -183,6 +183,8 @@ export interface UserProfile {
 }
 
 export interface DmChannel {
+  /** Set for a group. `recipient` is then just one of the other members. */
+  group?: { name: string | null; owner_id: string; members: PublicUser[] };
   id: string;
   recipient: PublicUser;
   last_message_id: string | null;
@@ -260,6 +262,7 @@ export type GatewayEvent =
   | { t: "reaction_add"; d: { channel_id: string; message_id: string; user_id: string; emoji: string; emoji_info?: GuildEmoji } }
   | { t: "reaction_remove"; d: { channel_id: string; message_id: string; user_id: string; emoji: string } }
   | { t: "channel_create"; d: DmChannel }
+  | { t: "channel_delete"; d: { channel_id: string } }
   | { t: "channel_ack"; d: { channel_id: string; message_id: string } }
   | { t: "typing_start"; d: { channel_id: string; user_id: string; at: number } }
   | { t: "relationship_upsert"; d: Relationship }
@@ -368,7 +371,23 @@ export interface Overwrite {
   deny: Permissions;
 }
 
+export interface ForumSettings {
+  guidelines: string;
+  tags: { id: number; name: string }[];
+  require_tag: boolean;
+  default_reaction: string | null;
+  post_slowmode: number;
+  message_slowmode: number;
+  layout: "list" | "gallery";
+  sort: "active" | "posted";
+  match_all: boolean;
+  visibility: "default" | "spoiler" | "age_restricted";
+}
+
 export interface GuildChannel {
+  forum?: ForumSettings;
+  /** Tags on forum posts, by message id. */
+  post_tags?: Record<string, number[]>;
   id: string;
   guild_id: string;
   kind: ChannelKind;

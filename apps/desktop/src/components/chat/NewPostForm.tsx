@@ -25,6 +25,8 @@ export function NewPostForm({
   const [title, setTitle] = useState(initialTitle);
   const [message, setMessage] = useState("");
   const [picking, setPicking] = useState(false);
+  const [tags, setTags] = useState<number[]>([]);
+  const forum = useLive((s) => (target.guildId ? s.guilds[target.guildId]?.channels.find((c) => c.id === target.id)?.forum : undefined));
   const area = useRef<HTMLTextAreaElement>(null);
   const files = useRef<HTMLInputElement>(null);
   const emojiBtn = useRef<HTMLButtonElement>(null);
@@ -33,7 +35,7 @@ export function NewPostForm({
   const guildEmoji = useAllEmoji(target.guildId);
 
   const over = [...`${title}\n${message}`.trim()].length > MESSAGE_MAX;
-  const canPost = !!title.trim() && !over && !uploads.uploading;
+  const canPost = !!title.trim() && !over && !uploads.uploading && !(forum?.require_tag && tags.length === 0);
 
   const post = async () => {
     if (!canPost) return;
@@ -46,7 +48,7 @@ export function NewPostForm({
         toast.error(`Couldn't load the emoji list: ${e instanceof Error ? e.message : String(e)}`);
       }
     }
-    useLive.getState().send(target.id, content, undefined, uploads.ready);
+    useLive.getState().send(target.id, content, undefined, uploads.ready, undefined, tags);
     uploads.clear();
     onClose();
   };
@@ -64,6 +66,9 @@ export function NewPostForm({
         if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void post();
       }}
     >
+      {forum?.guidelines && (
+        <p className="selectable max-h-32 overflow-y-auto border-b border-line p-3 text-sm whitespace-pre-wrap text-muted">{forum.guidelines}</p>
+      )}
       <div className="flex gap-2 p-3">
         <button type="button" onClick={close} aria-label="Discard post" className="h-7 text-muted hover:text-fg">
           <X className="size-5" />
@@ -145,6 +150,22 @@ export function NewPostForm({
           </>
         )}
       </div>
+      {!!forum?.tags.length && (
+        <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
+          {forum.tags.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              aria-pressed={tags.includes(t.id)}
+              onClick={() => setTags((v) => (v.includes(t.id) ? v.filter((x) => x !== t.id) : [...v, t.id]))}
+              className={clsx("rounded-full px-3 py-1 text-xs font-medium ring-1", tags.includes(t.id) ? "bg-accent text-on-accent ring-accent" : "ring-line")}
+            >
+              {t.name}
+            </button>
+          ))}
+          {forum.require_tag && tags.length === 0 && <span className="text-xs text-muted">Pick at least one tag.</span>}
+        </div>
+      )}
       <div className="flex items-center gap-3 border-t border-line p-3">
         <button
           ref={emojiBtn}

@@ -254,6 +254,8 @@ impl GuildData {
                 kind: c.kind,
                 name: c.name.clone(),
                 topic: c.topic.clone(),
+                forum: c.forum.clone().filter(|_| visible(c)),
+                post_tags: if visible(c) { c.post_tags.clone() } else { Default::default() },
                 parent_id: c.parent_id.map(Snowflake),
                 position: c.position,
                 last_message_id: c.last_message_id.map(Snowflake),

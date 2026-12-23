@@ -15,7 +15,7 @@ export function MemberSidebar() {
   const { preview, update } = usePrefs.getState();
   const width = prefs.member_sidebar_width;
   const recipient = useLive((s) =>
-    s.view.kind === "dm" ? s.dms[s.view.channelId]?.recipient.id : undefined,
+    s.view.kind === "dm" && !s.dms[s.view.channelId]?.group ? s.dms[s.view.channelId]?.recipient.id : undefined,
   );
   const guild = useLive((s) =>
     s.view.kind === "channel" || s.view.kind === "guild" ? s.guilds[s.view.guildId] : undefined,

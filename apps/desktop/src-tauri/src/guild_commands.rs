@@ -213,6 +213,7 @@ pub struct ChannelUpdateArgs {
     text: bool,
     name: Option<String>,
     topic: Option<String>,
+    forum: Option<echo_shared::api::ForumSettings>,
 }
 
 #[tauri::command]
@@ -228,7 +229,7 @@ pub async fn guild_channel_update(
         validate::topic(t).map_err(validation)?;
     }
     // An empty topic clears it, so the raw (validated) string goes through.
-    let body = UpdateChannelRequest { name, topic: req.topic };
+    let body = UpdateChannelRequest { name, topic: req.topic, forum: req.forum };
     Ok(state.auth.manager().await.update_channel(req.channel_id, &body).await?)
 }
 

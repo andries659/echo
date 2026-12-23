@@ -161,7 +161,7 @@ export function ProfileCard({
   // Their roles here, most senior first (the community's own order); @everyone isn't listed.
   const roles = guild && member ? guild.roles.filter((r) => r.id !== guild.id && member.roles.includes(r.id)) : [];
   // Already in a DM with them: "Message" would go nowhere.
-  const inTheirDm = useLive((s) => s.view.kind === "dm" && s.dms[s.view.channelId]?.recipient.id === userId);
+  const inTheirDm = useLive((s) => s.view.kind === "dm" && !s.dms[s.view.channelId]?.group && s.dms[s.view.channelId]?.recipient.id === userId);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

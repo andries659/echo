@@ -1,3 +1,4 @@
+import { dmName } from "../lib/dm";
 import { create } from "zustand";
 import { api, IpcError, onLive } from "../lib/ipc";
 import type {
@@ -54,6 +55,8 @@ export interface MemberList {
 
 /** A message as shown: real, or one of ours still sending or failed. */
 export interface ChatItem extends Message {
+  /** Forum tags on an unsent post, kept for retry. */
+  tags?: number[];
   pending?: "sending" | "failed";
   error?: string;
 }
@@ -125,6 +128,8 @@ interface LiveStore {
   loadMembers: (guildId: string) => Promise<void>;
   putMember: (guildId: string, m: GuildMember) => void;
   /** Open (or create) the DM with `userId` and switch to it. */
+  /** A group this device just created or renamed. */
+  putDm: (dm: DmChannel) => void;
   messageUser: (userId: string) => Promise<void>;
 
   /** Load the newest page. `reset` also leaves an old window shown after a jump. */
@@ -135,7 +140,7 @@ interface LiveStore {
   /** Show `messageId` of an already-open channel, loading the history around it if needed. */
   jumpTo: (channelId: string, messageId: string) => Promise<void>;
   clearFocus: (channelId: string) => void;
-  send: (channelId: string, content: string, replyTo?: ReplyRef, attachments?: Attachment[], sticker?: MessageSticker) => void;
+  send: (channelId: string, content: string, replyTo?: ReplyRef, attachments?: Attachment[], sticker?: MessageSticker, tags?: number[]) => void;
   /** Add your reaction, or take it back if it's already there. */
   toggleReaction: (channelId: string, messageId: string, emoji: string) => Promise<void>;
   retry: (channelId: string, nonce: string) => void;
@@ -354,7 +359,7 @@ export const useLive = create<LiveStore>((set, get) => {
     for (const d of dmList) dms[d.id] = d;
     const guilds: Record<string, Guild> = {};
     for (const g of guildList) guilds[g.id] = g;
-    rememberUsers([...relationships.map((r) => r.user), ...dmList.map((d) => d.recipient)]);
+    rememberUsers([...relationships.map((r) => r.user), ...dmList.flatMap((d) => d.group?.members ?? [d.recipient])]);
     set((s) => {
       // Anything we missed while disconnected could have changed loaded
       // history (edits, deletes), so drop it; the open channel reloads below.
@@ -499,7 +504,7 @@ export const useLive = create<LiveStore>((set, get) => {
     if (looking) return;
     const text = plainText(m.content, s.users, hit?.guild) || (m.sticker ? `Sent a sticker: ${m.sticker.name}` : m.attachments?.length ? "Sent a file" : "");
     const who = nameOf(s.users[m.author.id] ?? m.author);
-    const title = dm ? who : `#${hit!.channel.name} · ${hit!.guild.name}`;
+    const title = dm ? (dm.group ? `${who} · ${dmName(dm)}` : who) : `#${hit!.channel.name} · ${hit!.guild.name}`;
     const body = s.notif.previews ? (dm ? text : `${who}: ${text}`) : "New message";
     if (s.notif.sounds) playPing();
     // The system notification is for when you're not in the app.
@@ -577,8 +582,16 @@ export const useLive = create<LiveStore>((set, get) => {
         }));
         break;
       case "channel_create":
-        rememberUsers([e.d.recipient]);
+        rememberUsers(e.d.group?.members ?? [e.d.recipient]);
         set((s) => ({ dms: { ...s.dms, [e.d.id]: e.d } }));
+        break;
+      case "channel_delete":
+        set((s) => {
+          const { [e.d.channel_id]: _gone, ...dms } = s.dms;
+          const { [e.d.channel_id]: _cache, ...channels } = s.channels;
+          const viewing = s.view.kind === "dm" && s.view.channelId === e.d.channel_id;
+          return { dms, channels, view: viewing ? { kind: "friends" as const } : s.view };
+        });
         break;
       case "channel_ack":
         set((s) => {
@@ -637,7 +650,11 @@ export const useLive = create<LiveStore>((set, get) => {
             ? { ...s.relationships, [u.id]: { ...s.relationships[u.id], user: u } }
             : s.relationships;
           const dms = { ...s.dms };
-          for (const d of Object.values(dms)) if (d.recipient.id === u.id) dms[d.id] = { ...d, recipient: u };
+          for (const d of Object.values(dms)) {
+            const recipient = d.recipient.id === u.id ? u : d.recipient;
+            const group = d.group && { ...d.group, members: d.group.members.map((m) => (m.id === u.id ? u : m)) };
+            dms[d.id] = { ...d, recipient, group };
+          }
           const members = { ...s.members };
           for (const [gid, list] of Object.entries(members)) {
             const m = list.byId[u.id];
@@ -688,9 +705,10 @@ export const useLive = create<LiveStore>((set, get) => {
     replyTo?: string,
     files: string[] = [],
     stickerId?: string,
+    tags?: number[],
   ) => {
     try {
-      const m = await api.sendMessage(channelId, content, nonce, replyTo, files, stickerId);
+      const m = await api.sendMessage(channelId, content, nonce, replyTo, files, stickerId, tags);
       // The gateway event usually beats this; either way it's idempotent.
       apply({ t: "message_create", d: m });
     } catch (e) {
@@ -868,6 +886,8 @@ export const useLive = create<LiveStore>((set, get) => {
       });
     },
 
+    putDm: (dm) => apply({ t: "channel_create", d: dm }),
+
     messageUser: async (userId) => {
       try {
         const dm = await api.openDm(userId);
@@ -918,7 +938,7 @@ export const useLive = create<LiveStore>((set, get) => {
       }
     },
 
-    send: (channelId, content, replyTo, attachments = [], sticker) => {
+    send: (channelId, content, replyTo, attachments = [], sticker, tags) => {
       const nonce = newNonce();
       // Sending from an old window: go back to the present so your message lands in the right place.
       if (get().channels[channelId]?.detached) {
@@ -939,11 +959,12 @@ export const useLive = create<LiveStore>((set, get) => {
             reply_to: replyTo,
             attachments,
             sticker,
+            tags,
           },
         ],
       }));
       delete lastTypingSent[channelId];
-      void sendNow(channelId, nonce, content, replyTo?.id, attachments.map((a) => a.id), sticker?.id);
+      void sendNow(channelId, nonce, content, replyTo?.id, attachments.map((a) => a.id), sticker?.id, tags);
     },
 
     loadNewer: async (channelId) => {
@@ -1017,7 +1038,7 @@ export const useLive = create<LiveStore>((set, get) => {
       patchChannel(channelId, (c) => ({
         items: c.items.map((x) => (x.nonce === nonce && x.pending ? { ...x, pending: "sending", error: undefined } : x)),
       }));
-      void sendNow(channelId, nonce, item.content, item.reply_to?.id, (item.attachments ?? []).map((a) => a.id), item.sticker?.id);
+      void sendNow(channelId, nonce, item.content, item.reply_to?.id, (item.attachments ?? []).map((a) => a.id), item.sticker?.id, item.tags);
     },
 
     discard: (channelId, nonce) =>

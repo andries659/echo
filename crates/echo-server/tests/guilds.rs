@@ -881,3 +881,70 @@ async fn community_icons_are_processed_and_cleaned_up() {
     let gone = s.http.get(format!("http://{}{url}", s.addr)).send().await.unwrap();
     assert_eq!(gone.status(), StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn forum_settings_apply_to_posts() {
+    let (_d, p) = tmp();
+    let s = start(&p).await;
+    let a = s.user("alice").await;
+    let b = s.user("bob").await;
+    let g = s.guild(&a, "Forum Club").await;
+    s.join(&a, g.id, &b).await;
+    let res = s.post(&a, &format!("/guilds/{}/channels", g.id), json!({"name": "help", "kind": "forum"})).await;
+    let made: Guild = res.json();
+    let ch = made.channels.iter().find(|c| c.kind == ChannelKind::Forum).unwrap().id;
+
+    let settings = json!({"forum": {"tags": [{"id": 1, "name": "TOHO"}], "require_tag": true,
+        "post_slowmode": 60, "layout": "gallery"}});
+    assert_eq!(s.patch(&a, &format!("/channels/{ch}"), settings).await.status, StatusCode::OK);
+
+    let path = format!("/channels/{ch}/messages");
+    assert_eq!(s.send(&b, ch, "no tag").await.status, StatusCode::BAD_REQUEST);
+    let res = s.post(&b, &path, json!({"content": "tagged", "tags": [1, 99]})).await;
+    let post: Message = res.json();
+    let res = s.post(&b, &path, json!({"content": "again", "tags": [1]})).await;
+    assert_eq!(res.status, StatusCode::TOO_MANY_REQUESTS);
+    // Comments have their own slowmode (off here) and need no tag.
+    let res = s.post(&b, &path, json!({"content": "a comment", "reply_to": post.id})).await;
+    assert_eq!(res.status, StatusCode::OK);
+
+    let seen: Guild = s.fetch_guild(&a, g.id).await.json();
+    let c = seen.channels.iter().find(|c| c.id == ch).unwrap();
+    assert_eq!(c.forum.as_ref().unwrap().layout, ForumLayout::Gallery);
+    assert_eq!(c.post_tags[&post.id.to_string()], vec![1]);
+}
+
+#[tokio::test]
+async fn group_dms() {
+    let (_d, p) = tmp();
+    let s = start(&p).await;
+    let a = s.user("alice").await;
+    let b = s.user("bob").await;
+    let c = s.user("carol").await;
+    let eve = s.user("eve").await;
+    s.befriend(&a, &b).await;
+    s.befriend(&a, &c).await;
+
+    let res = s.post(&a, "/users/@me/groups", json!({"recipient_ids": [b.id, eve.id]})).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "friends only");
+    let res = s.post(&a, "/users/@me/groups", json!({"recipient_ids": [b.id, c.id]})).await;
+    let dm: DmChannel = res.json();
+    assert_eq!(dm.group.as_ref().unwrap().members.len(), 3);
+
+    assert_eq!(s.send(&b, dm.id, "hi all").await.status, StatusCode::OK);
+    assert_eq!(s.messages(&c, dm.id, "").await.len(), 1);
+    not_found(&s.send(&eve, dm.id, "let me in").await);
+    let list: Vec<DmChannel> = s.get(&c, "/users/@me/channels").await.json();
+    assert_eq!(list.len(), 1, "one row per group, not one per member");
+
+    let res = s.delete(&b, &format!("/users/@me/groups/{}/members/{}", dm.id, c.id)).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "owner only");
+    // The owner leaves; the next person takes over.
+    let res = s.delete(&a, &format!("/users/@me/groups/{}/members/{}", dm.id, a.id)).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT);
+    not_found(&s.send(&a, dm.id, "still here?").await);
+    let left: Vec<DmChannel> = s.get(&b, "/users/@me/channels").await.json();
+    let group = left[0].group.as_ref().unwrap();
+    assert_eq!(group.members.len(), 2);
+    assert!(group.members.iter().any(|m| m.id == group.owner_id));
+}

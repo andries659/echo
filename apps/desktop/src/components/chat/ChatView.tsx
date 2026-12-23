@@ -1,6 +1,7 @@
 import { appActive } from "../../lib/notifier";
 import clsx from "clsx";
-import { AlertCircle, ArrowUpDown, CornerUpLeft, Ellipsis, FileText, MessageCircle, MessagesSquare, Paperclip, Pencil, Pin, RotateCw, Search, SendHorizontal, Smile, SmilePlus, Trash2, X } from "lucide-react";
+import { AlertCircle, ArrowUpDown, Check, Copy, CornerUpLeft, Ellipsis, FileText, MessageCircle, MessagesSquare, Paperclip, Pencil, Pin, RotateCw, Search, SendHorizontal, Smile, SmilePlus, Trash2, Users, X } from "lucide-react";
+import { dmName } from "../../lib/dm";
 import {
   forwardRef,
   Fragment,
@@ -14,7 +15,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { IpcError } from "../../lib/ipc";
+import { attachmentSrc, IpcError } from "../../lib/ipc";
 import { useCoarse, useNarrow, usePaneVisible } from "../../lib/media";
 import { activeQuery, detokenize, pingsMe, tokenize, withTyped, type Candidate } from "../../lib/mentions";
 import { MESSAGE_MAX, type DmChannel, type GuildEmoji, type ReplyRef } from "../../lib/types";
@@ -28,7 +29,7 @@ import { toast } from "../../stores/toast";
 import { Avatar } from "../ui/Avatar";
 import { PresenceAvatar } from "../presence/StatusIcon";
 import { Button } from "../ui/Field";
-import { fileSize } from "../../lib/files";
+import { fileSize, isShownImage } from "../../lib/files";
 import { AttachmentList } from "./Attachments";
 import { EmbedList } from "./Embeds";
 import { MessageText } from "./MessageText";
@@ -110,16 +111,18 @@ export interface ChatTarget {
 }
 
 export function dmTarget(dm: DmChannel): ChatTarget {
+  const name = dmName(dm);
+  const gone = !dm.group && dm.recipient.deleted;
   return {
     id: dm.id,
     lastMessageId: dm.last_message_id,
-    logLabel: `Messages with ${nameOf(dm.recipient)}`,
-    composerLabel: `Message ${nameOf(dm.recipient)}`,
-    placeholder: `Message @${dm.recipient.username}`,
-    blocked: dm.recipient.deleted ? "This account was deleted." : null,
+    logLabel: `Messages with ${name}`,
+    composerLabel: `Message ${name}`,
+    placeholder: dm.group ? `Message ${name}` : `Message @${dm.recipient.username}`,
+    blocked: gone ? "This account was deleted." : null,
     canModerate: false,
-    canReact: !dm.recipient.deleted,
-    canAttach: !dm.recipient.deleted,
+    canReact: !gone,
+    canAttach: !gone,
     canMentionEveryone: false,
     myRoles: [],
     start: <ConversationStart dm={dm} />,
@@ -381,6 +384,16 @@ export function ChatView({ target }: { target: ChatTarget }) {
 }
 
 function ConversationStart({ dm }: { dm: DmChannel }) {
+  if (dm.group)
+    return (
+      <div className="px-4 pt-8 pb-4">
+        <span className="grid size-16 place-items-center rounded-full bg-hover">
+          <Users className="size-8 text-muted" />
+        </span>
+        <h2 className="mt-3 font-display text-2xl font-semibold tracking-tight">{dmName(dm)}</h2>
+        <p className="mt-1 text-sm text-muted">This is the beginning of your group.</p>
+      </div>
+    );
   return (
     <div className="px-4 pt-8 pb-4">
       <PresenceAvatar user={dm.recipient} size={72} />
@@ -537,15 +550,27 @@ function ForumList({
   onNewPost: (title: string | null) => void;
 }) {
   const [query, setQuery] = useState("");
-  const [sort, setSort] = useState<ForumSort>("active");
+  const channel = useLive((s) => (target.guildId ? s.guilds[target.guildId]?.channels.find((c) => c.id === target.id) : undefined));
+  const forum = channel?.forum;
+  const [chosenSort, setSort] = useState<ForumSort>();
+  const sort = chosenSort ?? forum?.sort ?? "active";
+  const [picked, setPicked] = useState<number[]>([]);
   const posts = useMemo(() => forumPosts(items), [items]);
   const needle = query.trim().toLowerCase();
   const shown = useMemo(() => {
     const lastAt = (p: ForumPost) => Math.max(timeOf(p.post), ...p.replies.map(timeOf));
-    const found = posts.filter((p) => !needle || p.post.content.toLowerCase().includes(needle));
+    // Tags since removed from the forum no longer filter anything.
+    const wanted = picked.filter((id) => forum?.tags.some((t) => t.id === id));
+    const tagged = (p: ForumPost) => {
+      const has = (id: number) => channel?.post_tags?.[p.post.id]?.includes(id);
+      return !wanted.length || (forum?.match_all ? wanted.every(has) : wanted.some(has));
+    };
+    const found = posts.filter((p) => tagged(p) && (!needle || p.post.content.toLowerCase().includes(needle)));
+    // Posts arrive grouped from oldest to newest; "posted" shows newest first.
+    if (sort === "posted") found.sort((a, b) => timeOf(b.post) - timeOf(a.post));
     if (sort === "active") found.sort((a, b) => lastAt(b) - lastAt(a));
     return found.sort((a, b) => Number(pinned.has(b.post.id)) - Number(pinned.has(a.post.id)));
-  }, [posts, needle, sort, pinned]);
+  }, [posts, needle, sort, pinned, picked, channel, forum]);
 
   const start = () => {
     onNewPost(query.trim());
@@ -592,6 +617,22 @@ function ForumList({
         </select>
       </label>
 
+      {!!forum?.tags.length && (
+        <div className="flex flex-wrap gap-2" aria-label="Filter by tag">
+          {forum.tags.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              aria-pressed={picked.includes(t.id)}
+              onClick={() => setPicked((v) => (v.includes(t.id) ? v.filter((x) => x !== t.id) : [...v, t.id]))}
+              className={clsx("rounded-full px-3 py-1 text-xs font-medium ring-1", picked.includes(t.id) ? "bg-accent text-on-accent ring-accent" : "ring-line")}
+            >
+              {t.name}
+            </button>
+          ))}
+        </div>
+      )}
+
       {shown.length === 0 ? (
         <div className="px-6 py-16 text-center">
           <MessagesSquare className="mx-auto mb-3 size-8 text-faint" />
@@ -601,9 +642,9 @@ function ForumList({
           </p>
         </div>
       ) : (
-        <ul className="flex flex-col gap-4">
+        <ul className={forum?.layout === "gallery" ? "grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-4" : "flex flex-col gap-4"}>
           {shown.map((p) => (
-            <li key={p.post.id}>
+            <li key={p.post.id} className="flex flex-col items-start gap-1.5">
               <ForumCard
                 entry={p}
                 target={target}
@@ -611,7 +652,19 @@ function ForumList({
                 pinned={pinned.has(p.post.id)}
                 onOpen={onOpen}
                 onMenu={onMenu}
+                gallery={forum?.layout === "gallery"}
+                tags={forum?.tags.filter((t) => channel?.post_tags?.[p.post.id]?.includes(t.id)).map((t) => t.name) ?? []}
               />
+              {forum?.default_reaction && target.canReact && !p.post.pending && (
+                <button
+                  type="button"
+                  onClick={() => void useLive.getState().toggleReaction(target.id, p.post.id, forum.default_reaction!)}
+                  aria-pressed={!!p.post.reactions?.find((r) => r.emoji === forum.default_reaction)?.me}
+                  className="rounded-full px-2.5 py-0.5 text-sm ring-1 ring-line hover:bg-hover aria-pressed:bg-accent/20 aria-pressed:ring-accent"
+                >
+                  {forum.default_reaction} {p.post.reactions?.find((r) => r.emoji === forum.default_reaction)?.count ?? 0}
+                </button>
+              )}
             </li>
           ))}
         </ul>
@@ -627,7 +680,11 @@ function ForumCard({
   pinned,
   onOpen,
   onMenu,
+  gallery,
+  tags,
 }: {
+  gallery: boolean;
+  tags: string[];
   entry: ForumPost;
   target: ChatTarget;
   selected: boolean;
@@ -642,6 +699,7 @@ function ForumCard({
   const body = bodyOf(post);
   const preview = body ? plain(body) : post.attachments?.length ? "Click to see attachment" : "";
   const last = Math.max(timeOf(post), ...replies.map(timeOf));
+  const picture = gallery ? post.attachments?.find(isShownImage) : undefined;
   return (
     <button
       type="button"
@@ -658,6 +716,24 @@ function ForumCard({
         selected ? "ring-faint" : "ring-line",
       )}
     >
+      {gallery && (
+        <span className="grid aspect-video w-full place-items-center overflow-hidden rounded-lg bg-hover">
+          {picture ? (
+            <img src={attachmentSrc(picture)} alt="" loading="lazy" className="size-full object-cover" />
+          ) : (
+            <FileText className="size-8 text-faint" />
+          )}
+        </span>
+      )}
+      {tags.length > 0 && (
+        <span className="flex flex-wrap gap-1.5">
+          {tags.map((t) => (
+            <span key={t} className="rounded-full bg-hover px-2 py-0.5 text-xs font-medium">
+              {t}
+            </span>
+          ))}
+        </span>
+      )}
       <span className="line-clamp-2 text-lg leading-snug font-semibold">{plain(titleOf(post))}</span>
       <span className="truncate text-sm text-muted">
         <span className="font-semibold text-fg" style={nameStyle}>
@@ -702,8 +778,14 @@ function usePinnedPosts(): [Set<string>, (id: string) => void] {
   return [pinned, toggle];
 }
 
-function copy(text: string) {
-  navigator.clipboard.writeText(text).catch(() => toast.error("Couldn't copy to the clipboard."));
+function copy(text: string): Promise<boolean> {
+  return navigator.clipboard.writeText(text).then(
+    () => true,
+    () => {
+      toast.error("Couldn't copy to the clipboard.");
+      return false;
+    },
+  );
 }
 
 function postMenu(
@@ -809,6 +891,7 @@ function MessageRow({
   const nameStyle = roleNameStyle(useMemberColorRole(target.guildId, author.id));
   const editing = useLive((s) => s.editing === m.id);
   const setEditing = (on: boolean) => useLive.getState().setEditing(on ? m.id : null);
+  const [copied, setCopied] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const mine = me?.id === m.author.id;
@@ -991,6 +1074,29 @@ function MessageRow({
               )}
             >
               <CornerUpLeft className="size-4" />
+            </button>
+          )}
+          {!!m.content && (
+            <button
+              type="button"
+              aria-label={copied ? "Copied" : "Copy text"}
+              title={copied ? "Copied" : "Copy text"}
+              onClick={async () => {
+                // Mentions and custom emoji copy as their names; line breaks stay.
+                const { users, guilds } = useLive.getState();
+                const guild = target.guildId ? guilds[target.guildId] : undefined;
+                const text = m.content.replace(/<[^<>\s]+>/g, (token) => plainText(token, users, guild));
+                if (await copy(text)) {
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 1500);
+                }
+              }}
+              className={clsx(
+                "grid place-items-center rounded text-muted hover:bg-hover hover:text-fg",
+                coarse ? "size-10" : "size-7",
+              )}
+            >
+              {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
             </button>
           )}
           {mine && (

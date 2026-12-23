@@ -75,6 +75,24 @@ impl SessionManager {
             .await
     }
 
+    pub async fn create_group(&self, recipient_ids: Vec<Snowflake>) -> Result<DmChannel, ClientError> {
+        let req = CreateGroupRequest { recipient_ids };
+        self.authed_json(Method::POST, "users/@me/groups", Some(&req)).await
+    }
+
+    pub async fn rename_group(&self, group: Snowflake, name: String) -> Result<DmChannel, ClientError> {
+        let req = RenameGroupRequest { name };
+        self.authed_json(Method::PATCH, &format!("users/@me/groups/{group}"), Some(&req)).await
+    }
+
+    pub async fn add_group_member(&self, group: Snowflake, user: Snowflake) -> Result<(), ClientError> {
+        self.authed_empty(Method::PUT, &format!("users/@me/groups/{group}/members/{user}"), NO_BODY).await
+    }
+
+    pub async fn remove_group_member(&self, group: Snowflake, user: Snowflake) -> Result<(), ClientError> {
+        self.authed_empty(Method::DELETE, &format!("users/@me/groups/{group}/members/{user}"), NO_BODY).await
+    }
+
     pub async fn open_dm(&self, recipient_id: Snowflake) -> Result<DmChannel, ClientError> {
         self.authed_json(
             Method::POST,
@@ -215,7 +233,23 @@ impl SessionManager {
         attachments: Vec<Snowflake>,
         sticker_id: Option<Snowflake>,
     ) -> Result<Message, ClientError> {
+        self.send_tagged(channel, content, nonce, reply_to, attachments, sticker_id, Vec::new()).await
+    }
+
+    /// `send_message` with forum tags, for new posts.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn send_tagged(
+        &self,
+        channel: Snowflake,
+        content: &str,
+        nonce: Option<String>,
+        reply_to: Option<Snowflake>,
+        attachments: Vec<Snowflake>,
+        sticker_id: Option<Snowflake>,
+        tags: Vec<u32>,
+    ) -> Result<Message, ClientError> {
         let req = SendMessageRequest {
+            tags,
             content: content.into(),
             reply_to,
             nonce,

@@ -13,6 +13,7 @@ export function useMentionPool(target: ChatTarget): Candidate[] {
   const guild = useLive((s) => (guildId ? s.guilds[guildId] : undefined));
   const members = useLive((s) => (guildId ? s.members[guildId] : undefined));
   const dmUser = useLive((s) => (guildId ? undefined : s.dms[target.id]?.recipient));
+  const groupMembers = useLive((s) => (guildId ? undefined : s.dms[target.id]?.group?.members));
 
   useEffect(() => {
     if (guildId && !members?.loaded && !members?.loading) void useLive.getState().loadMembers(guildId);
@@ -52,9 +53,11 @@ export function useMentionPool(target: ChatTarget): Candidate[] {
           out.push({ kind: "channel", label: c.name, insert: `#${c.name}`, token: `<#${c.id}>`, hint: c.topic ?? undefined, pingable: false });
         }
       }
+    } else if (groupMembers) {
+      for (const u of groupMembers) if (u.id !== me?.id) out.push(person(u.id, u.username, nameOf(u)));
     } else if (dmUser) {
       out.push(person(dmUser.id, dmUser.username, nameOf(dmUser)));
     }
     return out;
-  }, [guild, members, dmUser, me?.id, target.canMentionEveryone]);
+  }, [guild, members, dmUser, groupMembers, me?.id, target.canMentionEveryone]);
 }

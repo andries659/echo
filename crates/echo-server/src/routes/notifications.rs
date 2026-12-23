@@ -74,7 +74,7 @@ async fn set(
     let scope = scope_of(&scope)?;
     let target = check_target(&state, auth.user_id, scope, id).await?;
     // A DM has no "only mentions": every message in it is addressed to you.
-    if matches!(target, Some(Access::Dm(_))) && req.level == NotificationLevel::Mentions {
+    if matches!(target, Some(Access::Dm(_) | Access::Group(_))) && req.level == NotificationLevel::Mentions {
         return Err(AppError::BadRequest(
             "Direct messages can be all messages or nothing.".into(),
         ));

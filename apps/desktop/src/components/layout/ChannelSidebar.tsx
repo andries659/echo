@@ -1,7 +1,7 @@
 import clsx from "clsx";
 import { Bell, BellOff, MessagesSquare, Plus, Search, Users } from "lucide-react";
 import { useMemo, useState } from "react";
-import { dmBadge, idCmp, nameOf, relationshipsOf, useLive } from "../../stores/live";
+import { dmBadge, idCmp, relationshipsOf, useLive } from "../../stores/live";
 import { findOverride, isMuted } from "../../lib/notifications";
 import { NotificationDialog } from "../notifications/NotificationDialog";
 import { PingBadge } from "../notifications/PingBadge";
@@ -10,6 +10,8 @@ import { usePrefs } from "../../stores/prefs";
 import { CustomStatus, PresenceAvatar } from "../presence/StatusIcon";
 import { ResizeHandle } from "../ui/ResizeHandle";
 import { Tooltip } from "../ui/Tooltip";
+import { dmName } from "../../lib/dm";
+import { GroupDialog } from "../home/GroupDialog";
 import { NewDmDialog } from "../home/NewDmDialog";
 import { GuildNav } from "../guild/GuildSidebar";
 import { VoiceBar } from "../voice/VoiceBar";
@@ -68,10 +70,11 @@ function HomeNav() {
   const paneVisible = usePaneVisible();
 
   const incoming = relationshipsOf(rels, "incoming").length;
+  const [managing, setManaging] = useState<string | null>(null);
   const list = useMemo(() => {
     const q = filter.trim().toLowerCase();
     return Object.values(dms)
-      .filter((d) => !q || nameOf(d.recipient).toLowerCase().includes(q) || d.recipient.username.includes(q))
+      .filter((d) => !q || dmName(d).toLowerCase().includes(q) || (!d.group && d.recipient.username.includes(q)))
       .sort((a, b) => idCmp(b.last_message_id ?? b.id, a.last_message_id ?? a.id));
   }, [dms, filter]);
 
@@ -148,7 +151,12 @@ function HomeNav() {
             const ov = findOverride(notif, "channel", d.id);
             const silenced = isMuted(ov) || ov?.level === "nothing";
             return (
-              <li key={d.id} className="group relative" onContextMenu={(e) => setDmMenu({ id: d.id, at: contextMenuAt(e) })}>
+              <li key={d.id} className="group relative" onContextMenu={(e) => {
+                  if (!d.group) return setDmMenu({ id: d.id, at: contextMenuAt(e) });
+                  // A group's options live in its own dialog.
+                  e.preventDefault();
+                  setManaging(d.id);
+                }}>
                 {unread && (
                   <span
                     aria-hidden
@@ -159,7 +167,7 @@ function HomeNav() {
                   type="button"
                   onClick={() => openChannel(d.id)}
                   aria-current={active ? "page" : undefined}
-                  aria-label={`${nameOf(d.recipient)}${pings ? `, ${pings} new messages` : unread ? ", unread messages" : ""}`}
+                  aria-label={`${dmName(d)}${pings ? `, ${pings} new messages` : unread ? ", unread messages" : ""}`}
                   className={clsx(
                     "flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors",
                     active
@@ -169,22 +177,32 @@ function HomeNav() {
                         : "text-muted hover:bg-hover/60 hover:text-fg",
                   )}
                 >
-                  <PresenceAvatar user={d.recipient} size={32} typingIn={d.id} />
+                  {d.group ? (
+                    <span className="grid size-8 shrink-0 place-items-center rounded-full bg-hover">
+                      <Users className="size-4" />
+                    </span>
+                  ) : (
+                    <PresenceAvatar user={d.recipient} size={32} typingIn={d.id} />
+                  )}
                   <span className="min-w-0 flex-1 leading-tight">
                     <span className="flex items-center gap-1">
                       <span className={clsx("truncate text-[0.9375rem]", unread ? "font-semibold" : "font-medium")}>
-                        {nameOf(d.recipient)}
+                        {dmName(d)}
                       </span>
-                      <UserTagChip user={d.recipient} />
+                      {!d.group && <UserTagChip user={d.recipient} />}
                     </span>
-                    <CustomStatus user={d.recipient} className="block truncate text-xs text-faint" />
+                    {d.group ? (
+                      <span className="block text-xs text-faint">{d.group.members.length} members</span>
+                    ) : (
+                      <CustomStatus user={d.recipient} className="block truncate text-xs text-faint" />
+                    )}
                   </span>
                   {silenced && <BellOff aria-label="Muted" className="size-3.5 shrink-0 text-faint" />}
                   <PingBadge count={pings} />
                 </button>
                 <button
                   type="button"
-                  aria-label={`Notification settings for ${nameOf(d.recipient)}`}
+                  aria-label={`Notification settings for ${dmName(d)}`}
                   onClick={() => setNotifyFor(d.id)}
                   className="absolute top-1/2 right-1.5 grid size-6 -translate-y-1/2 place-items-center rounded bg-panel/80 text-faint opacity-0 group-hover:opacity-100 hover:text-fg focus-visible:opacity-100"
                 >
@@ -197,6 +215,9 @@ function HomeNav() {
       </div>
 
       {picking && <NewDmDialog onClose={() => setPicking(false)} />}
+      {managing && dms[managing]?.group && (
+        <GroupDialog key={managing} dm={dms[managing]} onClose={() => setManaging(null)} />
+      )}
       {dmMenu && dms[dmMenu.id] && (
         <DmContextMenu key={dmMenu.id} dm={dms[dmMenu.id]} at={dmMenu.at} onDone={() => setDmMenu(null)} />
       )}
@@ -204,7 +225,7 @@ function HomeNav() {
         <NotificationDialog
           scope="channel"
           id={notifyFor}
-          title={nameOf(dms[notifyFor].recipient)}
+          title={dmName(dms[notifyFor])}
           inherits="All messages"
           dm
           onClose={() => setNotifyFor(null)}

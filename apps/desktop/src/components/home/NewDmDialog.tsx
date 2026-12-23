@@ -1,14 +1,17 @@
-import { Search, X } from "lucide-react";
+import { Check, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { nameOf, relationshipsOf, useLive } from "../../stores/live";
+import { api, IpcError } from "../../lib/ipc";
+import { toast } from "../../stores/toast";
 import { PresenceAvatar } from "../presence/StatusIcon";
 import { UserTagChip } from "../guild/RoleIcon";
 
-/** Pick a friend to message. Opens the existing conversation if there is one. */
+/** Pick one friend to message, or several to start a group. */
 export function NewDmDialog({ onClose }: { onClose: () => void }) {
   const rels = useLive((s) => s.relationships);
   const [q, setQ] = useState("");
-  const [busy, setBusy] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -25,11 +28,28 @@ export function NewDmDialog({ onClose }: { onClose: () => void }) {
     );
   }, [rels, q]);
 
-  const pick = async (userId: string) => {
-    setBusy(userId);
-    await useLive.getState().messageUser(userId);
-    setBusy(null);
-    onClose();
+  // Nine others, plus you.
+  const pick = (id: string) =>
+    setPicked((v) => (v.includes(id) ? v.filter((x) => x !== id) : v.length < 9 ? [...v, id] : v));
+
+  const start = async () => {
+    if (!picked.length || busy) return;
+    setBusy(true);
+    const live = useLive.getState();
+    if (picked.length === 1) {
+      await live.messageUser(picked[0]);
+      onClose();
+      return;
+    }
+    try {
+      const dm = await api.createGroup(picked);
+      live.putDm(dm);
+      live.openChannel(dm.id);
+      onClose();
+    } catch (e) {
+      toast.error(e instanceof IpcError ? e.message : String(e));
+      setBusy(false);
+    }
   };
 
   return (
@@ -44,7 +64,7 @@ export function NewDmDialog({ onClose }: { onClose: () => void }) {
         <div className="flex items-start justify-between px-5 pt-5">
           <div>
             <h2 className="font-display text-xl font-semibold tracking-tight">Start a conversation</h2>
-            <p className="mt-0.5 text-sm text-muted">Pick a friend to message.</p>
+            <p className="mt-0.5 text-sm text-muted">Pick one friend, or several for a group.</p>
           </div>
           <button type="button" onClick={onClose} aria-label="Close" className="text-faint hover:text-fg">
             <X className="size-5" />
@@ -69,7 +89,8 @@ export function NewDmDialog({ onClose }: { onClose: () => void }) {
             <li key={r.user.id}>
               <button
                 type="button"
-                disabled={busy !== null}
+                disabled={busy}
+                aria-pressed={picked.includes(r.user.id)}
                 onClick={() => pick(r.user.id)}
                 className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-hover disabled:opacity-60"
               >
@@ -81,7 +102,7 @@ export function NewDmDialog({ onClose }: { onClose: () => void }) {
                   </span>
                   <span className="block truncate text-xs text-faint">@{r.user.username}</span>
                 </span>
-                {busy === r.user.id && <span className="text-xs text-faint">Opening…</span>}
+                {picked.includes(r.user.id) && <Check className="size-4 shrink-0 text-accent" />}
               </button>
             </li>
           ))}
@@ -91,6 +112,16 @@ export function NewDmDialog({ onClose }: { onClose: () => void }) {
             </li>
           )}
         </ul>
+        <div className="border-t border-line p-3">
+          <button
+            type="button"
+            onClick={() => void start()}
+            disabled={!picked.length || busy}
+            className="w-full rounded-lg bg-accent py-2 text-sm font-semibold text-on-accent disabled:opacity-50"
+          >
+            {picked.length > 1 ? `Create group (${picked.length + 1} people)` : "Message"}
+          </button>
+        </div>
       </div>
     </div>
   );

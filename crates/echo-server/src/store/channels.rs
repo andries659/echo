@@ -5,12 +5,13 @@
 
 use crate::db::Db;
 use crate::store::users::{public_cols, public_from_row};
-use echo_shared::api::DmChannel;
+use echo_shared::api::{DmChannel, GroupInfo};
 use echo_shared::Snowflake;
 use sqlx::any::AnyRow;
 use sqlx::Row;
 
 pub const KIND_DM: i64 = 3;
+pub const KIND_GROUP: i64 = 4;
 
 pub fn dm_key(a: i64, b: i64) -> String {
     let (lo, hi) = if a < b { (a, b) } else { (b, a) };
@@ -80,44 +81,76 @@ pub async fn recipients(db: &Db, channel_id: i64) -> Result<Vec<i64>, sqlx::Erro
 
 fn dm_select() -> String {
     format!(
-        "SELECT c.id AS id, c.last_message_id AS last_message_id, rs.last_read_id AS last_read_id, \
-         rs.mention_count AS mention_count, {} \
+        "SELECT c.id AS id, c.kind AS kind, c.name AS name, c.owner_id AS owner_id, \
+         c.last_message_id AS last_message_id, rs.last_read_id AS last_read_id, \
+         rs.mention_count AS mention_count \
          FROM dm_recipients me \
-         JOIN channels c ON c.id = me.channel_id AND c.kind = {KIND_DM} \
-         JOIN dm_recipients o ON o.channel_id = c.id AND o.user_id <> me.user_id \
-         JOIN users u ON u.id = o.user_id \
+         JOIN channels c ON c.id = me.channel_id AND c.kind IN ({KIND_DM}, {KIND_GROUP}) \
          LEFT JOIN read_states rs ON rs.user_id = me.user_id AND rs.channel_id = c.id \
-         WHERE me.user_id = $1",
-        public_cols("u", "u_")
+         WHERE me.user_id = $1"
     )
 }
 
-fn dm_from_row(r: &AnyRow) -> Result<DmChannel, sqlx::Error> {
+/// `None` for a 1:1 DM whose other side is gone.
+async fn dm_from_row(db: &Db, r: &AnyRow, viewer: i64) -> Result<Option<DmChannel>, sqlx::Error> {
+    let id: i64 = r.try_get("id")?;
+    let q = format!(
+        "SELECT {} FROM dm_recipients d JOIN users u ON u.id = d.user_id \
+         WHERE d.channel_id = $1 ORDER BY d.joined_at, d.user_id",
+        public_cols("u", "u_")
+    );
+    let mut members = Vec::new();
+    for m in &sqlx::query(&q).bind(id).fetch_all(&db.pool).await? {
+        members.push(public_from_row(m, "u_")?);
+    }
+    let kind: i64 = r.try_get("kind")?;
+    let other = members.iter().find(|m| m.id.0 != viewer);
+    let recipient = match other {
+        Some(u) => u.clone(),
+        None => match members.first() {
+            Some(u) if kind == KIND_GROUP => u.clone(),
+            _ => return Ok(None),
+        },
+    };
+    let group = if kind == KIND_GROUP {
+        // If the owner's account is gone, the longest-standing member takes over.
+        let owner: Option<i64> = r.try_get("owner_id")?;
+        let owner_id = owner
+            .filter(|o| members.iter().any(|m| m.id.0 == *o))
+            .map_or(members[0].id, Snowflake);
+        Some(GroupInfo { name: r.try_get("name")?, owner_id, members })
+    } else {
+        None
+    };
     let last_message_id: Option<i64> = r.try_get("last_message_id")?;
     let last_read_id: Option<i64> = r.try_get("last_read_id")?;
     let mention_count: Option<i64> = r.try_get("mention_count")?;
-    Ok(DmChannel {
+    Ok(Some(DmChannel {
         mention_count: mention_count.unwrap_or(0).clamp(0, i64::from(u32::MAX)) as u32,
-        id: Snowflake(r.try_get("id")?),
-        recipient: public_from_row(r, "u_")?,
+        id: Snowflake(id),
+        recipient,
+        group,
         last_message_id: last_message_id.map(Snowflake),
         last_read_id: last_read_id.filter(|v| *v > 0).map(Snowflake),
-    })
+    }))
 }
 
-/// `user`'s DM list, most recently active first. Hides DMs someone else
+/// `user`'s DMs and groups, most recently active first. Hides DMs someone else
 /// opened that have no messages yet.
 pub async fn list_dms(db: &Db, user: i64) -> Result<Vec<DmChannel>, sqlx::Error> {
     let q = format!(
-        "{} AND (c.last_message_id IS NOT NULL OR c.owner_id = me.user_id) \
+        "{} AND (c.kind = {KIND_GROUP} OR c.last_message_id IS NOT NULL OR c.owner_id = me.user_id) \
          ORDER BY COALESCE(c.last_message_id, c.id) DESC",
         dm_select()
     );
-    let rows = sqlx::query(&q).bind(user).fetch_all(&db.pool).await?;
-    rows.iter().map(dm_from_row).collect()
+    let mut out = Vec::new();
+    for r in &sqlx::query(&q).bind(user).fetch_all(&db.pool).await? {
+        out.extend(dm_from_row(db, r, user).await?);
+    }
+    Ok(out)
 }
 
-/// One DM as `viewer` sees it, or `None` if they aren't in it.
+/// One DM or group as `viewer` sees it, or `None` if they aren't in it.
 pub async fn dm_for(
     db: &Db,
     channel_id: i64,
@@ -129,7 +162,86 @@ pub async fn dm_for(
         .bind(channel_id)
         .fetch_optional(&db.pool)
         .await?;
-    r.as_ref().map(dm_from_row).transpose()
+    match r {
+        Some(r) => dm_from_row(db, &r, viewer).await,
+        None => Ok(None),
+    }
+}
+
+pub async fn is_group(db: &Db, channel_id: i64) -> Result<bool, sqlx::Error> {
+    let r = sqlx::query("SELECT 1 AS one FROM channels WHERE id = $1 AND kind = $2")
+        .bind(channel_id)
+        .bind(KIND_GROUP)
+        .fetch_optional(&db.pool)
+        .await?;
+    Ok(r.is_some())
+}
+
+pub async fn create_group(db: &Db, id: i64, owner: i64, members: &[i64], now: i64) -> Result<(), sqlx::Error> {
+    let mut tx = db.pool.begin().await?;
+    sqlx::query("INSERT INTO channels (id, kind, owner_id, created_at) VALUES ($1, $2, $3, $4)")
+        .bind(id)
+        .bind(KIND_GROUP)
+        .bind(owner)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+    for &uid in members {
+        sqlx::query("INSERT INTO dm_recipients (channel_id, user_id, joined_at) VALUES ($1, $2, $3)")
+            .bind(id)
+            .bind(uid)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await
+}
+
+pub async fn add_member(db: &Db, channel: i64, user: i64, now: i64) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO dm_recipients (channel_id, user_id, joined_at) VALUES ($1, $2, $3) \
+         ON CONFLICT (channel_id, user_id) DO NOTHING",
+    )
+    .bind(channel)
+    .bind(user)
+    .bind(now)
+    .execute(&db.pool)
+    .await?;
+    Ok(())
+}
+
+/// Remove someone; the last one out deletes the group and its history.
+pub async fn remove_member(db: &Db, channel: i64, user: i64, new_owner: Option<i64>) -> Result<(), sqlx::Error> {
+    let mut tx = db.pool.begin().await?;
+    sqlx::query("DELETE FROM dm_recipients WHERE channel_id = $1 AND user_id = $2")
+        .bind(channel)
+        .bind(user)
+        .execute(&mut *tx)
+        .await?;
+    if let Some(o) = new_owner {
+        sqlx::query("UPDATE channels SET owner_id = $1 WHERE id = $2")
+            .bind(o)
+            .bind(channel)
+            .execute(&mut *tx)
+            .await?;
+    }
+    sqlx::query(
+        "DELETE FROM channels WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM dm_recipients WHERE channel_id = $1)",
+    )
+    .bind(channel)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await
+}
+
+pub async fn rename_group(db: &Db, channel: i64, name: Option<&str>) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE channels SET name = $1 WHERE id = $2 AND kind = $3")
+        .bind(name)
+        .bind(channel)
+        .bind(KIND_GROUP)
+        .execute(&db.pool)
+        .await?;
+    Ok(())
 }
 
 /// Mark everything up to `message_id` read. Never moves backwards, so acks

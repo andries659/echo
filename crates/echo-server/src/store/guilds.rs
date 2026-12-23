@@ -6,7 +6,7 @@
 
 use crate::db::Db;
 use crate::store::users::{public_cols, public_from_row};
-use echo_shared::api::{
+use echo_shared::api::{ForumSettings, 
     ChannelKind, GuildBan, GuildMember, GuildTag, Invite, InviteGuild, Overwrite, OverwriteKind, Role,
 };
 use echo_shared::{Permissions, Snowflake};
@@ -779,9 +779,11 @@ pub struct ChannelRow {
     pub parent_id: Option<i64>,
     pub position: i64,
     pub last_message_id: Option<i64>,
+    pub forum: Option<ForumSettings>,
+    pub post_tags: std::collections::HashMap<String, Vec<u32>>,
 }
 
-const CHANNEL_COLS: &str = "id, guild_id, kind, name, topic, parent_id, position, last_message_id";
+const CHANNEL_COLS: &str = "id, guild_id, kind, name, topic, parent_id, position, last_message_id, forum_settings";
 
 fn channel_from_row(r: &AnyRow) -> Result<Option<ChannelRow>, sqlx::Error> {
     let kind: i64 = r.try_get("kind")?;
@@ -797,6 +799,14 @@ fn channel_from_row(r: &AnyRow) -> Result<Option<ChannelRow>, sqlx::Error> {
         parent_id: r.try_get("parent_id")?,
         position: r.try_get("position")?,
         last_message_id: r.try_get("last_message_id")?,
+        forum: (kind == ChannelKind::Forum).then(|| {
+            r.try_get::<Option<String>, _>("forum_settings")
+                .ok()
+                .flatten()
+                .and_then(|j| serde_json::from_str(&j).ok())
+                .unwrap_or_default()
+        }),
+        post_tags: Default::default(),
     }))
 }
 
@@ -809,6 +819,21 @@ pub async fn channels(db: &Db, guild: i64) -> Result<Vec<ChannelRow>, sqlx::Erro
     for r in &rows {
         if let Some(c) = channel_from_row(r)? {
             all.push(c);
+        }
+    }
+    let rows = sqlx::query(
+        "SELECT t.channel_id, t.message_id, t.tags FROM post_tags t \
+         JOIN channels c ON c.id = t.channel_id WHERE c.guild_id = $1",
+    )
+    .bind(guild)
+    .fetch_all(&db.pool)
+    .await?;
+    for r in &rows {
+        let channel: i64 = r.try_get("channel_id")?;
+        let message: i64 = r.try_get("message_id")?;
+        let tags: String = r.try_get("tags")?;
+        if let Some(c) = all.iter_mut().find(|c| c.id == channel) {
+            c.post_tags.insert(message.to_string(), serde_json::from_str(&tags).unwrap_or_default());
         }
     }
     Ok(display_order(all))
@@ -935,6 +960,36 @@ pub async fn update_channel(db: &Db, id: i64, name: &str, topic: Option<&str>) -
         .execute(&db.pool)
         .await?;
     Ok(())
+}
+
+pub async fn set_forum_settings(db: &Db, id: i64, s: &ForumSettings) -> Result<(), sqlx::Error> {
+    let json = serde_json::to_string(s).map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
+    sqlx::query("UPDATE channels SET forum_settings = $1 WHERE id = $2")
+        .bind(json)
+        .bind(id)
+        .execute(&db.pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn set_post_tags(db: &Db, channel: i64, message: i64, tags: &[u32]) -> Result<(), sqlx::Error> {
+    let json = serde_json::to_string(tags).map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
+    sqlx::query("INSERT INTO post_tags (message_id, channel_id, tags) VALUES ($1, $2, $3)")
+        .bind(message)
+        .bind(channel)
+        .bind(json)
+        .execute(&db.pool)
+        .await?;
+    Ok(())
+}
+
+/// The id of this person's newest post (or comment) in a channel, deleted or not.
+pub async fn last_sent(db: &Db, channel: i64, author: i64, comment: bool) -> Result<Option<i64>, sqlx::Error> {
+    let q = format!(
+        "SELECT MAX(id) AS id FROM messages WHERE channel_id = $1 AND author_id = $2 AND reply_to_id IS {} NULL",
+        if comment { "NOT" } else { "" }
+    );
+    sqlx::query(&q).bind(channel).bind(author).fetch_one(&db.pool).await?.try_get("id")
 }
 
 /// Delete a channel. Deleting a category leaves its channels uncategorised.
@@ -1282,6 +1337,8 @@ mod tests {
             kind,
             name: String::new(),
             topic: None,
+            forum: None,
+            post_tags: Default::default(),
             parent_id: parent,
             position,
             last_message_id: None,

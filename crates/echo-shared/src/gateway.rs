@@ -137,6 +137,8 @@ pub enum Event {
     },
     /// A DM appeared in your list (you opened it, or the first message arrived).
     ChannelCreate(DmChannel),
+    /// You left a group, or were removed from it.
+    ChannelDelete { channel_id: Snowflake },
     /// You read up to `message_id` on one of your devices.
     ChannelAck {
         channel_id: Snowflake,

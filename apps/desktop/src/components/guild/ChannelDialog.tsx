@@ -3,11 +3,12 @@ import { Check, Minus, Plus, Trash2, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { api, IpcError } from "../../lib/ipc";
 import { contains, has, PERM_GROUPS, roleColor, withBit, type PermName } from "../../lib/permissions";
-import { isTextKind, type ChannelKind, type Guild, type GuildChannel, type Overwrite, type OverwriteKind } from "../../lib/types";
+import { isTextKind, type ChannelKind, type ForumSettings, type Guild, type GuildChannel, type Overwrite, type OverwriteKind } from "../../lib/types";
 import { memberName, useLive } from "../../stores/live";
 import { ConfirmDialog, Dialog } from "../ui/Dialog";
 import { Button, Field, FormError } from "../ui/Field";
 import { channelIcon } from "./ChannelIcon";
+import { ForumOptions } from "./ForumOptions";
 import { Select } from "./InviteDialog";
 
 const KIND_LABEL: Record<ChannelKind, string> = {
@@ -196,7 +197,9 @@ function Overview({ channel, onClose }: { channel: GuildChannel; onClose: () => 
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const text = isTextKind(channel.kind);
-  const dirty = name !== channel.name || (text && topic !== (channel.topic ?? ""));
+  const [forum, setForum] = useState(channel.forum);
+  const forumDirty = JSON.stringify(forum) !== JSON.stringify(channel.forum);
+  const dirty = forumDirty || name !== channel.name || (text && topic !== (channel.topic ?? ""));
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -204,7 +207,8 @@ function Overview({ channel, onClose }: { channel: GuildChannel; onClose: () => 
     setError(null);
     setField(null);
     try {
-      const fields: { name?: string; topic?: string } = {};
+      const fields: { name?: string; topic?: string; forum?: ForumSettings } = {};
+      if (forumDirty) fields.forum = forum;
       if (name !== channel.name) fields.name = name;
       if (text && topic !== (channel.topic ?? "")) fields.topic = topic;
       const g = await api.updateChannel(channel.id, text, fields);
@@ -240,6 +244,7 @@ function Overview({ channel, onClose }: { channel: GuildChannel; onClose: () => 
           />
         </label>
       )}
+      {forum && <ForumOptions value={forum} onChange={setForum} />}
       {channel.kind === "voice" && (
         <p className="rounded-lg bg-hover/60 px-3 py-2 text-sm text-muted">
           People talk directly to each other, so a voice channel holds up to 8. Connect, Speak and the moderator permissions are set below.

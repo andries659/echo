@@ -23,7 +23,7 @@ use axum::http::StatusCode;
 use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use echo_shared::api::{
-    AckRequest, DmChannel, EditMessageRequest, Message, MessageQuery, OpenDmRequest,
+    AckRequest, CreateGroupRequest, RenameGroupRequest, GROUP_MEMBERS_MAX, DmChannel, EditMessageRequest, Message, MessageQuery, OpenDmRequest,
     RelationshipKind, SendMessageRequest, MESSAGES_PAGE_DEFAULT, MESSAGES_PAGE_MAX,
 };
 use echo_shared::gateway::Event;
@@ -36,6 +36,9 @@ const NONCE_MAX: usize = 64;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/users/@me/channels", get(list_dms).post(open_dm))
+        .route("/users/@me/groups", post(create_group))
+        .route("/users/@me/groups/{id}", patch(rename_group))
+        .route("/users/@me/groups/{id}/members/{user}", put(add_group_member).delete(remove_group_member))
         .route("/channels/{id}", get(get_channel))
         .route(
             "/channels/{id}/messages",
@@ -101,6 +104,128 @@ async fn open_dm(
         .ok_or(AppError::NotFound)?;
     state.hub.dispatch(me, Event::ChannelCreate(dm.clone()));
     Ok(Json(dm))
+}
+
+/// You can only put your own friends in a group.
+async fn require_friend(state: &AppState, me: i64, them: i64) -> AppResult<()> {
+    let friends = store::relationships::get(&state.db, me, them).await? == Some(RelationshipKind::Friend);
+    if !friends {
+        return Err(AppError::coded(StatusCode::FORBIDDEN, "not_friends", "You can only add friends to a group."));
+    }
+    Ok(())
+}
+
+fn group_full() -> AppError {
+    AppError::coded(
+        StatusCode::BAD_REQUEST,
+        "group_full",
+        format!("A group can have up to {GROUP_MEMBERS_MAX} people."),
+    )
+}
+
+/// Send every member their view of the group.
+async fn announce_group(state: &AppState, id: i64) -> AppResult<()> {
+    for uid in store::channels::recipients(&state.db, id).await? {
+        if let Some(dm) = store::channels::dm_for(&state.db, id, uid).await? {
+            state.hub.dispatch(uid, Event::ChannelCreate(dm));
+        }
+    }
+    Ok(())
+}
+
+/// The group, if you're in it.
+async fn my_group(state: &AppState, id: i64, me: i64) -> AppResult<DmChannel> {
+    store::channels::dm_for(&state.db, id, me)
+        .await?
+        .filter(|d| d.group.is_some())
+        .ok_or(AppError::NotFound)
+}
+
+async fn create_group(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(req): Json<CreateGroupRequest>,
+) -> AppResult<Json<DmChannel>> {
+    let me = auth.user_id;
+    state.limiter.check(&format!("msg:{me}"), Limit::MESSAGE_PER_USER)?;
+    let mut members = vec![me];
+    for r in &req.recipient_ids {
+        if !members.contains(&r.0) {
+            members.push(r.0);
+        }
+    }
+    if members.len() < 3 {
+        return Err(AppError::BadRequest("Pick at least two friends for a group.".into()));
+    }
+    if members.len() > GROUP_MEMBERS_MAX {
+        return Err(group_full());
+    }
+    for &them in &members[1..] {
+        require_friend(&state, me, them).await?;
+    }
+    let id = state.ids.next_id().map_err(anyhow::Error::from)?.0;
+    store::channels::create_group(&state.db, id, me, &members, now_ms()).await?;
+    announce_group(&state, id).await?;
+    Ok(Json(my_group(&state, id, me).await?))
+}
+
+async fn rename_group(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<Snowflake>,
+    Json(req): Json<RenameGroupRequest>,
+) -> AppResult<Json<DmChannel>> {
+    my_group(&state, id.0, auth.user_id).await?;
+    state.limiter.check(&format!("msg:{}", auth.user_id), Limit::MESSAGE_PER_USER)?;
+    let name = req.name.trim();
+    if name.chars().count() > 50 || name.chars().any(char::is_control) {
+        return Err(AppError::BadRequest("Keep the group name to 50 characters.".into()));
+    }
+    store::channels::rename_group(&state.db, id.0, (!name.is_empty()).then_some(name)).await?;
+    announce_group(&state, id.0).await?;
+    Ok(Json(my_group(&state, id.0, auth.user_id).await?))
+}
+
+async fn add_group_member(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((id, user)): Path<(Snowflake, Snowflake)>,
+) -> AppResult<StatusCode> {
+    let dm = my_group(&state, id.0, auth.user_id).await?;
+    let members = dm.group.map(|g| g.members).unwrap_or_default();
+    if members.iter().any(|m| m.id == user) {
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    if members.len() >= GROUP_MEMBERS_MAX {
+        return Err(group_full());
+    }
+    require_friend(&state, auth.user_id, user.0).await?;
+    store::channels::add_member(&state.db, id.0, user.0, now_ms()).await?;
+    announce_group(&state, id.0).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Leave (yourself), or remove someone (the owner only).
+async fn remove_group_member(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((id, user)): Path<(Snowflake, Snowflake)>,
+) -> AppResult<StatusCode> {
+    let me = auth.user_id;
+    let group = my_group(&state, id.0, me).await?.group.ok_or(AppError::NotFound)?;
+    if user.0 != me && group.owner_id.0 != me {
+        return Err(AppError::coded(StatusCode::FORBIDDEN, "not_owner", "Only the group's owner can remove people."));
+    }
+    if !group.members.iter().any(|m| m.id == user) {
+        return Err(AppError::NotFound);
+    }
+    let heir = (user == group.owner_id)
+        .then(|| group.members.iter().find(|m| m.id != user).map(|m| m.id.0))
+        .flatten();
+    store::channels::remove_member(&state.db, id.0, user.0, heir).await?;
+    state.hub.dispatch(user.0, Event::ChannelDelete { channel_id: id });
+    announce_group(&state, id.0).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn get_channel(
@@ -220,6 +345,34 @@ async fn send_message(
         },
         None => None,
     };
+    // Forum rules: tags on new posts, and slowmode for posts and comments.
+    let forum_row = store::guilds::channel(&state.db, id.0).await?;
+    let mut tags: Vec<u32> = Vec::new();
+    if let Some(settings) = forum_row.as_ref().and_then(|c| c.forum.as_ref()) {
+        let comment = reply_to.is_some();
+        if !comment {
+            tags = settings.tags.iter().map(|t| t.id).filter(|t| req.tags.contains(t)).collect();
+            if settings.require_tag && tags.is_empty() {
+                return Err(AppError::BadRequest("Pick at least one tag for your post.".into()));
+            }
+        }
+        let wait = if comment { settings.message_slowmode } else { settings.post_slowmode };
+        let exempt = access.need(Permissions::MANAGE_MESSAGES, "skip slowmode").is_ok();
+        if wait > 0 && !exempt {
+            if let Some(last) = store::guilds::last_sent(&state.db, id.0, me, comment).await? {
+                let next = Snowflake(last).timestamp_ms() + u64::from(wait) * 1000;
+                let now = now_ms() as u64;
+                if next > now {
+                    let what = if comment { "comment" } else { "post" };
+                    return Err(AppError::coded(
+                        StatusCode::TOO_MANY_REQUESTS,
+                        "slowmode",
+                        format!("Slowmode is on. You can {what} again in {}s.", (next - now).div_ceil(1000)),
+                    ));
+                }
+            }
+        }
+    }
     let pings = resolve_mentions(&state, &access, id.0, me, &content).await?;
 
     let msg_id = state.ids.next_id().map_err(anyhow::Error::from)?.0;
@@ -228,6 +381,12 @@ async fn send_message(
     else {
         return Err(not_available());
     };
+    if !tags.is_empty() {
+        store::guilds::set_post_tags(&state.db, id.0, msg_id, &tags).await?;
+        if let Some(c) = &forum_row {
+            crate::guilds::broadcast(&state, c.guild_id).await?;
+        }
+    }
     let message = store::messages::get(&state.db, id.0, msg_id, me)
         .await?
         .ok_or(AppError::NotFound)?;
@@ -445,7 +604,7 @@ async fn pinged(
     let mut out: std::collections::HashSet<i64> = std::collections::HashSet::new();
     out.extend(reply_author);
     match access {
-        Access::Dm(recipients) => out.extend(recipients.iter().copied()),
+        Access::Dm(recipients) | Access::Group(recipients) => out.extend(recipients.iter().copied()),
         Access::Guild { guild_id, .. } => {
             let roles: Vec<i64> = pings.iter().filter(|(k, _)| *k == MENTION_ROLE).map(|(_, id)| *id).collect();
             for (kind, id) in pings {
@@ -603,6 +762,8 @@ async fn ack(
 pub(super) enum Access {
     /// A DM they're in, with everyone in it.
     Dm(Vec<i64>),
+    /// A group they're in. Blocks don't stop messages here.
+    Group(Vec<i64>),
     /// A community text channel they can see.
     Guild {
         guild_id: i64,
@@ -614,14 +775,14 @@ impl Access {
     /// The community the channel belongs to; `None` for a DM.
     pub(super) fn guild_id(&self) -> Option<i64> {
         match self {
-            Access::Dm(_) => None,
+            Access::Dm(_) | Access::Group(_) => None,
             Access::Guild { guild_id, .. } => Some(*guild_id),
         }
     }
 
     pub(super) fn has(&self, p: Permissions) -> bool {
         match self {
-            Access::Dm(_) => false,
+            Access::Dm(_) | Access::Group(_) => false,
             Access::Guild { perms, .. } => perms.has(p),
         }
     }
@@ -630,7 +791,7 @@ impl Access {
     /// rules (privacy settings, blocks), checked separately.
     pub(super) fn need(&self, p: Permissions, what: &str) -> AppResult<()> {
         match self {
-            Access::Dm(_) => Ok(()),
+            Access::Dm(_) | Access::Group(_) => Ok(()),
             Access::Guild { perms, .. } if perms.has(p) => Ok(()),
             Access::Guild { .. } => Err(missing(what)),
         }
@@ -639,7 +800,7 @@ impl Access {
     /// Who hears about activity in the channel.
     pub(super) async fn audience(&self, state: &AppState, channel: i64) -> AppResult<Vec<i64>> {
         match self {
-            Access::Dm(r) => Ok(r.clone()),
+            Access::Dm(r) | Access::Group(r) => Ok(r.clone()),
             Access::Guild { guild_id, .. } => {
                 guilds::GuildData::load(state, *guild_id)
                     .await?
@@ -665,6 +826,9 @@ pub(super) async fn access(state: &AppState, channel_id: i64, user: i64) -> AppR
     let recipients = store::channels::recipients(&state.db, channel_id).await?;
     if !recipients.contains(&user) {
         return Err(AppError::NotFound);
+    }
+    if store::channels::is_group(&state.db, channel_id).await? {
+        return Ok(Access::Group(recipients));
     }
     Ok(Access::Dm(recipients))
 }

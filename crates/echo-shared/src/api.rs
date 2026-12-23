@@ -428,6 +428,32 @@ pub struct DmChannel {
     /// (every message from the other person counts).
     #[serde(default)]
     pub mention_count: u32,
+    /// Set for a group. `recipient` is then just one of the other members.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<GroupInfo>,
+}
+
+/// Most people in a group, its creator included.
+pub const GROUP_MEMBERS_MAX: usize = 10;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GroupInfo {
+    pub name: Option<String>,
+    pub owner_id: Snowflake,
+    /// Everyone in it, you included, in the order they joined.
+    pub members: Vec<PublicUser>,
+}
+
+/// `POST /users/@me/groups`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateGroupRequest {
+    pub recipient_ids: Vec<Snowflake>,
+}
+
+/// `PATCH /users/@me/groups/{id}`. An empty name goes back to the member list.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RenameGroupRequest {
+    pub name: String,
 }
 
 /// `POST /users/@me/channels`: open (or fetch the existing) DM with someone.
@@ -568,10 +594,95 @@ pub const REACTIONS_PER_MESSAGE_MAX: usize = 20;
 /// Characters of the original shown in a reply preview.
 pub const REPLY_PREVIEW_CHARS: usize = 140;
 
+/// How a forum channel behaves.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ForumSettings {
+    pub guidelines: String,
+    pub tags: Vec<ForumTag>,
+    pub require_tag: bool,
+    /// An emoji offered on every post card.
+    pub default_reaction: Option<String>,
+    /// Seconds between one person's posts. 0 is off.
+    pub post_slowmode: u32,
+    /// Seconds between one person's comments. 0 is off.
+    pub message_slowmode: u32,
+    pub layout: ForumLayout,
+    pub sort: ForumSort,
+    /// Filtering by several tags: a post needs all of them, not just one.
+    pub match_all: bool,
+    pub visibility: ForumVisibility,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ForumTag {
+    pub id: u32,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ForumLayout {
+    #[default]
+    List,
+    Gallery,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ForumSort {
+    #[default]
+    Active,
+    Posted,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ForumVisibility {
+    #[default]
+    Default,
+    Spoiler,
+    AgeRestricted,
+}
+
+impl ForumSettings {
+    /// Trims text and rejects anything out of bounds.
+    pub fn checked(mut self) -> Result<Self, &'static str> {
+        self.guidelines = self.guidelines.trim().to_string();
+        if self.guidelines.chars().count() > 4096 {
+            return Err("Keep post guidelines to 4096 characters.");
+        }
+        if self.tags.len() > 20 {
+            return Err("A forum can have up to 20 tags.");
+        }
+        let mut ids = std::collections::HashSet::new();
+        for t in &mut self.tags {
+            t.name = t.name.trim().to_string();
+            if t.name.is_empty() || t.name.chars().count() > 20 || !ids.insert(t.id) {
+                return Err("Each tag needs a name of up to 20 characters.");
+            }
+        }
+        if self.require_tag && self.tags.is_empty() {
+            return Err("Add a tag before requiring one.");
+        }
+        if self.post_slowmode > 21_600 || self.message_slowmode > 21_600 {
+            return Err("Slowmode can be at most 6 hours.");
+        }
+        if self.default_reaction.as_ref().is_some_and(|r| r.chars().count() > 16) {
+            return Err("Pick a single emoji for the default reaction.");
+        }
+        self.default_reaction = self.default_reaction.filter(|r| !r.trim().is_empty());
+        Ok(self)
+    }
+}
+
 /// `POST /channels/{id}/messages`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SendMessageRequest {
     pub content: String,
+    /// Forum tags for a new post (ignored for comments and other channels).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<u32>,
     /// Reply to this message (it must be in the same channel).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<Snowflake>,
@@ -750,6 +861,12 @@ pub struct GuildChannel {
     /// Only sent to people who can manage roles; empty for everyone else.
     #[serde(default)]
     pub overwrites: Vec<Overwrite>,
+    /// Set for forum channels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forum: Option<ForumSettings>,
+    /// Tags on forum posts, by message id.
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub post_tags: std::collections::HashMap<String, Vec<u32>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1009,6 +1126,8 @@ pub struct UpdateChannelRequest {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forum: Option<ForumSettings>,
 }
 
 /// One entry of `PATCH /guilds/{id}/channels`. Every listed channel gets
@@ -1392,4 +1511,19 @@ pub struct ModerateVoiceRequest {
     pub deafen: Option<bool>,
     #[serde(default)]
     pub disconnect: bool,
+}
+
+#[cfg(test)]
+mod forum_tests {
+    use super::*;
+
+    #[test]
+    fn forum_settings_are_checked() {
+        let tag = |id, name: &str| ForumTag { id, name: name.into() };
+        let ok = ForumSettings { tags: vec![tag(1, " TOHO ")], require_tag: true, ..Default::default() };
+        assert_eq!(ok.checked().unwrap().tags[0].name, "TOHO");
+        assert!(ForumSettings { require_tag: true, ..Default::default() }.checked().is_err());
+        assert!(ForumSettings { tags: vec![tag(1, "a"), tag(1, "b")], ..Default::default() }.checked().is_err());
+        assert!(ForumSettings { post_slowmode: 21_601, ..Default::default() }.checked().is_err());
+    }
 }

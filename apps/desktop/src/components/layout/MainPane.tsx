@@ -1,12 +1,14 @@
 import { ArrowLeft, AtSign, ChevronDown, Hash, PanelRightClose, PanelRightOpen, Search, Users, WifiOff } from "lucide-react";
 import clsx from "clsx";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useNarrow } from "../../lib/media";
 import { nameOf, useLive } from "../../stores/live";
 import { useUi } from "../../stores/ui";
 import { ProfileTrigger } from "../profile/ProfilePopover";
 import { PresenceAvatar } from "../presence/StatusIcon";
 import { usePrefs } from "../../stores/prefs";
+import { dmName } from "../../lib/dm";
+import { GroupDialog } from "../home/GroupDialog";
 import { ChatView, dmTarget, type ChatTarget } from "../chat/ChatView";
 import { SearchDialog } from "../chat/SearchDialog";
 import { has } from "../../lib/permissions";
@@ -19,6 +21,7 @@ import { MobileGuildDrawer } from "./MobileGuildDrawer";
 import { UserTagChip } from "../guild/RoleIcon";
 
 export function MainPane() {
+  const [managing, setManaging] = useState(false);
   const show = usePrefs((s) => s.prefs!.show_member_sidebar);
   const update = usePrefs((s) => s.update);
   const view = useLive((s) => s.view);
@@ -77,6 +80,12 @@ export function MainPane() {
               )}
             </>
           )
+        ) : view.kind === "dm" && dm?.group ? (
+          <button type="button" onClick={() => setManaging(true)} className="flex min-w-0 items-center gap-2 rounded-md">
+            <Users className="size-5 shrink-0 text-faint" />
+            <h1 className="truncate font-display text-[1.0625rem] font-semibold tracking-tight">{dmName(dm)}</h1>
+            <span className="shrink-0 text-xs text-faint">{dm.group.members.length} members</span>
+          </button>
         ) : view.kind === "dm" && dm ? (
           narrow ? (
             // No side panel on a phone: the name opens their profile.
@@ -135,7 +144,9 @@ export function MainPane() {
       {drawer && narrow && guild && <MobileGuildDrawer guildId={guild.id} onClose={() => setDrawer(false)} />}
       <LiveBanner />
       {guild && channel ? (
-        <ChatView key={channel.id} target={channelTarget(guild, channel)} />
+        <ContentGate key={channel.id} channel={channel}>
+            <ChatView target={channelTarget(guild, channel)} />
+          </ContentGate>
       ) : guild ? (
         <div className="grid flex-1 place-items-center p-8 text-center">
           <div className="max-w-sm">
@@ -155,6 +166,7 @@ export function MainPane() {
           <FriendsView tab={tab} onTab={setTab} />
         </div>
       )}
+      {managing && dm?.group && <GroupDialog key={dm.id} dm={dm} onClose={() => setManaging(false)} />}
     </main>
   );
 }
@@ -173,6 +185,38 @@ function LiveBanner() {
         Reconnecting… new messages will appear when the connection is back.{" "}
         <span className="text-muted">({status.reason})</span>
       </span>
+    </div>
+  );
+}
+
+/** Channels the person has chosen to view, until the app restarts. */
+const revealed = new Set<string>();
+
+/** Asks before showing a spoiler or age-restricted forum. */
+function ContentGate({ channel, children }: { channel: GuildChannel; children: ReactNode }) {
+  const [, setShown] = useState(0);
+  const visibility = channel.forum?.visibility ?? "default";
+  const key = `${channel.id}:${visibility}`;
+  if (visibility === "default" || revealed.has(key)) return children;
+  const adult = visibility === "age_restricted";
+  return (
+    <div className="grid flex-1 place-items-center p-8 text-center">
+      <div className="max-w-sm">
+        <p className="font-medium">{adult ? "Age-restricted channel" : "Spoiler channel"}</p>
+        <p className="mt-1 mb-4 text-sm text-muted">
+          {adult ? "Confirm that you're over the legal age to view this content." : "Posts here may contain spoilers or sensitive discussion."}
+        </p>
+        <button
+          type="button"
+          onClick={() => {
+            revealed.add(key);
+            setShown((n) => n + 1);
+          }}
+          className="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-on-accent"
+        >
+          {adult ? "I'm over the legal age" : "Show channel"}
+        </button>
+      </div>
     </div>
   );
 }
