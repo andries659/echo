@@ -39,6 +39,7 @@ import { EmojiInfo } from "./EmojiInfo";
 import { MemberRoleIcon, UserTagChip, useMemberColorRole } from "../guild/RoleIcon";
 import { roleNameStyle } from "../../lib/permissions";
 import { EmojiPicker, StickerImage } from "./EmojiPicker";
+import { GifPicker } from "./GifPicker";
 import { ReactionBar } from "./Reactions";
 import { useAllEmoji } from "../../lib/useEmoji";
 import { detokenizeEmoji, emojiRef, tokenizeEmoji, expandShortcodes, activeShortcode, loadEmoji, searchEmoji, parseCustom, type EmojiData } from "../../lib/emoji";
@@ -1320,6 +1321,8 @@ function Composer({
   const [dismissed, setDismissed] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const emojiBtn = useRef<HTMLButtonElement>(null);
+  const [gifOpen, setGifOpen] = useState(false);
+  const gifBtn = useRef<HTMLButtonElement>(null);
   const guildEmoji = useAllEmoji(dm.guildId);
   const guildMap = useLive((s) => s.guilds);
   // Which community each emoji is from, shown next to it in the `:name` list.
@@ -1665,6 +1668,40 @@ function Composer({
         />
         {blocked === null && (
           <>
+            {dm.canAttach && (
+              <>
+                <button
+                  ref={gifBtn}
+                  type="button"
+                  aria-label="Pick a GIF"
+                  title="GIF"
+                  aria-expanded={gifOpen}
+                  onPointerDown={(e) => e.preventDefault()}
+                  onClick={() => setGifOpen((v) => !v)}
+                  className="mb-1 grid h-10 shrink-0 place-items-center rounded-lg px-1.5 text-muted hover:text-fg"
+                >
+                  <span className="rounded border-2 border-current px-1 text-[10px] leading-4 font-extrabold">GIF</span>
+                </button>
+                {gifOpen && (
+                  <GifPicker
+                    anchor={gifBtn.current}
+                    channelId={dm.id}
+                    onPick={(attachment) => {
+                      setGifOpen(false);
+                      const reply: ReplyRef | undefined = replyTo
+                        ? { id: replyTo.id, author: replyTo.author, content: replyTo.content.slice(0, 140), deleted: false }
+                        : undefined;
+                      useLive.getState().send(dm.id, "", reply, [attachment]);
+                      onCancelReply();
+                    }}
+                    onClose={() => {
+                      setGifOpen(false);
+                      ref.current?.focus();
+                    }}
+                  />
+                )}
+              </>
+            )}
             <button
               ref={emojiBtn}
               type="button"

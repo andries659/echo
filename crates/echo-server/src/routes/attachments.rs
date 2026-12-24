@@ -75,6 +75,18 @@ async fn upload(
             "Files can be up to 25 MB.",
         ));
     }
+    finish_upload(&state, me, channel, filename, body).await.map(Json)
+}
+
+/// Check, store and register one uploaded file as a pending attachment. The
+/// caller has already checked who may attach here and the rate limit.
+pub(crate) async fn finish_upload(
+    state: &AppState,
+    me: i64,
+    channel: Snowflake,
+    filename: String,
+    body: Bytes,
+) -> AppResult<Attachment> {
     if store::attachments::pending_count(&state.db, me).await? >= PENDING_ATTACHMENTS_MAX as i64 {
         return Err(AppError::coded(
             StatusCode::CONFLICT,
@@ -110,14 +122,14 @@ async fn upload(
         },
     )
     .await?;
-    Ok(Json(Attachment {
+    Ok(Attachment {
         id,
         filename,
         content_type: prepared.content_type.into(),
         size: size as u64,
         width: prepared.width,
         height: prepared.height,
-    }))
+    })
 }
 
 async fn fetch(

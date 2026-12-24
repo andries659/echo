@@ -375,6 +375,35 @@ impl SessionManager {
         self.finish(result).await
     }
 
+    /// One page of the GIF picker: trending when `query` is empty, else a search.
+    pub async fn gif_page(&self, query: &str, page: u32) -> Result<GifPage, ClientError> {
+        let path = if query.trim().is_empty() {
+            format!("gifs/trending?page={page}")
+        } else {
+            format!("gifs/search?q={}&page={page}", echo_shared::pct::encode(query.trim()))
+        };
+        self.authed_json::<(), _>(Method::GET, &path, None).await
+    }
+
+    /// Attach a GIF from the picker to the next message in `channel`.
+    pub async fn gif_attach(&self, channel: Snowflake, file: &str) -> Result<Attachment, ClientError> {
+        let req = GifAttachRequest { file: file.into() };
+        self.authed_json(Method::POST, &format!("channels/{channel}/gifs"), Some(&req)).await
+    }
+
+    /// Download a GIF's bytes from the picker (token stays in this process).
+    pub async fn gif_media_bytes(&self, handle: &str) -> Result<(Vec<u8>, String), ClientError> {
+        let token = self.access_token().await?;
+        let result = match self.api.fetch_gif_media(handle, &token).await {
+            Err(e) if e.needs_refresh() => {
+                let token = self.refresh_after_rejection(&token).await?;
+                self.api.fetch_gif_media(handle, &token).await.map_err(|e| self.check_ended(e))
+            }
+            other => other.map_err(|e| self.check_ended(e)),
+        };
+        self.finish(result).await
+    }
+
     pub async fn clear_profile_media(&self, kind: ProfileMedia) -> Result<SelfUser, ClientError> {
         let user: SelfUser = self
             .authed_json::<(), _>(Method::DELETE, kind.path(), None)

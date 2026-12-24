@@ -63,6 +63,8 @@ The window opens on the sign-in screen. Choose **Create an account**. The bar at
 
 The Tauri project also builds for Android, with a phone layout (one screen at a time, full-screen settings, a Send button and back-button support). You build the APK on your own PC with Android Studio's SDK and NDK. Setup, running it on a phone with live reload, and building an installable APK are in [docs/ANDROID.md](docs/ANDROID.md).
 
+**GIFs:** the message box has a GIF button (trending and search, powered by Klipy through your server). Set `ECHO_KLIPY_KEY` on the server to turn it on; see [docs/GIFS.md](docs/GIFS.md).
+
 ## Tests and checks
 
 ```sh

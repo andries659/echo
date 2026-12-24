@@ -4,6 +4,7 @@
 import { convertFileSrc, invoke, type InvokeArgs, type InvokeOptions } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  GifPage,
   ForumSettings,
   ServerCard,
   AppInfo,
@@ -192,6 +193,10 @@ export const api = {
     call<Attachment>("attachment_upload", bytes, {
       headers: { "x-echo-channel": channel_id, "x-echo-filename": encodeURIComponent(filename) },
     }),
+  /** Trending GIFs for an empty query, else a search. The server talks to the GIF service. */
+  gifPage: (query: string, page: number) => call<GifPage>("gif_page", { req: { query, page } }),
+  /** Attach a picked GIF to the next message in a channel. */
+  gifAttach: (channel_id: string, file: string) => call<Attachment>("gif_attach", { req: { channel_id, file } }),
   discardAttachment: (id: string) => call<void>("attachment_discard", { req: { id } }),
   /** Saves into the Downloads folder and returns where. Desktop only. */
   saveAttachment: (id: string, filename: string) => call<string>("attachment_save", { id, filename }),
@@ -371,6 +376,11 @@ export function artSrc(id: string): string {
 /** Where a link preview's picture can be shown from (the core fetches it from the server). */
 export function embedSrc(id: string): string {
   return convertFileSrc(`embed/${id}`, "echo-attach");
+}
+
+/** Where a GIF in the picker can be shown from (the core fetches it through the server). */
+export function gifSrc(handle: string): string {
+  return convertFileSrc(`gif/${handle}`, "echo-attach");
 }
 
 /** Where a picture attachment can be shown from (the core adds the sign-in). */

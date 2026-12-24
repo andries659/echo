@@ -48,6 +48,26 @@ pub struct Config {
     pub media_dir: std::path::PathBuf,
     pub ice: IceConfig,
     pub embeds: EmbedConfig,
+    pub gifs: GifConfig,
+}
+
+/// The GIF picker's source (see `routes/gifs.rs`).
+#[derive(Clone)]
+pub struct GifConfig {
+    /// `ECHO_KLIPY_KEY`: a Klipy API key (free at klipy.com/developers). The
+    /// picker is switched off, with a clear message, when this isn't set.
+    pub klipy_key: Option<String>,
+    /// `ECHO_KLIPY_URL`, default `https://api.klipy.com`. Only tests change it.
+    pub klipy_url: String,
+}
+
+impl std::fmt::Debug for GifConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GifConfig")
+            .field("klipy_key", &self.klipy_key.as_ref().map(|_| "<redacted>"))
+            .field("klipy_url", &self.klipy_url)
+            .finish()
+    }
 }
 
 /// Link previews (see `embeds.rs`).
@@ -107,6 +127,7 @@ impl std::fmt::Debug for Config {
             .field("media_dir", &self.media_dir)
             .field("ice", &self.ice)
             .field("embeds", &self.embeds)
+            .field("gifs", &self.gifs)
             .finish()
     }
 }
@@ -229,6 +250,24 @@ impl Config {
             });
         }
 
+        let klipy_key = get("ECHO_KLIPY_KEY").map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
+        if let Some(k) = &klipy_key {
+            // The key goes into a URL path, so keep it to plain characters.
+            if !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                return Err(ConfigError::Invalid {
+                    var: "ECHO_KLIPY_KEY",
+                    reason: "keys are letters, digits, - and _ only".into(),
+                });
+            }
+        }
+        let klipy_url = get("ECHO_KLIPY_URL")
+            .map(|u| u.trim().trim_end_matches('/').to_string())
+            .filter(|u| !u.is_empty())
+            .unwrap_or_else(|| "https://api.klipy.com".into());
+        if !(klipy_url.starts_with("https://") || klipy_url.starts_with("http://")) {
+            return Err(ConfigError::Invalid { var: "ECHO_KLIPY_URL", reason: "must start with https://".into() });
+        }
+
         Ok(Self {
             bind_addr,
             database_url,
@@ -244,6 +283,7 @@ impl Config {
                 .into(),
             ice,
             embeds: EmbedConfig { enabled: flag("ECHO_EMBEDS", true)?, allow_private: flag("ECHO_EMBEDS_ALLOW_PRIVATE_HOSTS", false)? },
+            gifs: GifConfig { klipy_key, klipy_url },
         })
     }
 }
@@ -294,6 +334,16 @@ mod tests {
         .unwrap();
         let dbg = format!("{c:?}");
         assert!(!dbg.contains("hunter2") && !dbg.contains("dbpass"), "{dbg}");
+    }
+
+    #[test]
+    fn klipy_key_rules_and_debug_hides_it() {
+        assert!(cfg(&[]).unwrap().gifs.klipy_key.is_none());
+        assert!(cfg(&[("ECHO_KLIPY_KEY", "ab/../cd")]).is_err());
+        assert!(cfg(&[("ECHO_KLIPY_URL", "ftp://x")]).is_err());
+        let c = cfg(&[("ECHO_KLIPY_KEY", "secretKEY_123")]).unwrap();
+        assert_eq!(c.gifs.klipy_key.as_deref(), Some("secretKEY_123"));
+        assert!(!format!("{c:?}").contains("secretKEY_123"));
     }
 
     #[test]

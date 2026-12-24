@@ -143,6 +143,8 @@ pub fn run() {
             commands::notifications_override,
             commands::attachment_upload,
             commands::attachment_discard,
+            commands::gif_page,
+            commands::gif_attach,
             #[cfg(desktop)]
             commands::attachment_save,
             commands::profile_media_clear,

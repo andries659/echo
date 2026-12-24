@@ -330,3 +330,7 @@ Compiled and tested: server unit tests, `embeds` (7) and `activity` (3) integrat
 ## Phase 8j: right-click menus
 
 Rebuilt the right-click menus for communities, channels and conversations on a new `ContextMenu` (separators, ticks, flyout submenus, keyboard). Mute for a time, set the notification level, hide muted channels, invite, edit and delete channels, remove friend, block and more, all real actions. See [docs/CONTEXT_MENUS.md](docs/CONTEXT_MENUS.md).
+
+## Phase 8k: GIFs
+
+A GIF button in the message box opens a picker with trending GIFs and search, powered by Klipy through your own server (the app never contacts Klipy). A picked GIF is sent as a normal animated attachment. Needs `ECHO_KLIPY_KEY` on the server. See [docs/GIFS.md](docs/GIFS.md).

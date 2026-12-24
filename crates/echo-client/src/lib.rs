@@ -319,6 +319,29 @@ impl ApiClient {
         Ok((bytes.to_vec(), ct))
     }
 
+    /// Download a GIF from the picker (a handle the server made) with the access token.
+    pub async fn fetch_gif_media(&self, handle: &str, bearer: &str) -> Result<(Vec<u8>, String), ClientError> {
+        let res = self
+            .http
+            .get(self.url(&format!("gifs/media?t={}", echo_shared::pct::encode(handle)))?)
+            .bearer_auth(bearer)
+            .timeout(Duration::from_secs(60))
+            .send()
+            .await
+            .map_err(ClientError::Network)?;
+        if !res.status().is_success() {
+            return Err(api_error(res).await);
+        }
+        let ct = res
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("application/octet-stream")
+            .to_string();
+        let bytes = res.bytes().await.map_err(ClientError::Network)?;
+        Ok((bytes.to_vec(), ct))
+    }
+
     /// Download the picture of a link preview with the access token.
     pub async fn fetch_embed_image(&self, id: echo_shared::Snowflake, bearer: &str) -> Result<(Vec<u8>, String), ClientError> {
         let res = self

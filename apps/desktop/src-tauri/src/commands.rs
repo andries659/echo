@@ -671,6 +671,30 @@ pub async fn attachment_upload(
         .await?)
 }
 
+#[derive(Deserialize)]
+pub struct GifPageArgs {
+    query: String,
+    page: u32,
+}
+
+/// One page of the GIF picker (trending when the query is empty).
+#[tauri::command]
+pub async fn gif_page(state: State<'_, DesktopState>, req: GifPageArgs) -> IpcResult<echo_shared::api::GifPage> {
+    Ok(state.auth.manager().await.gif_page(&req.query, req.page).await?)
+}
+
+#[derive(Deserialize)]
+pub struct GifAttachArgs {
+    channel_id: echo_shared::Snowflake,
+    file: String,
+}
+
+/// Attach a picked GIF to the next message; it waits unsent like any upload.
+#[tauri::command]
+pub async fn gif_attach(state: State<'_, DesktopState>, req: GifAttachArgs) -> IpcResult<echo_shared::api::Attachment> {
+    Ok(state.auth.manager().await.gif_attach(req.channel_id, &req.file).await?)
+}
+
 /// Remove an upload that hasn't been sent yet.
 #[tauri::command]
 pub async fn attachment_discard(state: State<'_, DesktopState>, req: IdArgs) -> IpcResult<()> {

@@ -64,6 +64,11 @@ impl Limit {
         capacity: 10,
         refill_secs: 3,
     };
+    /// GIF picker: a search per keystroke pause, plus previews and sends.
+    pub const GIF_PER_USER: Limit = Limit {
+        capacity: 40,
+        refill_secs: 1,
+    };
     /// Activity changes (a new track every few minutes is normal).
     pub const ACTIVITY_PER_USER: Limit = Limit {
         capacity: 20,

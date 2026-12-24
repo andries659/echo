@@ -215,6 +215,22 @@ export interface Message {
   emojis?: GuildEmoji[];
 }
 
+/** One GIF in the picker; `preview` and `file` are signed handles made by the server. */
+export interface Gif {
+  id: string;
+  title: string;
+  width: number;
+  height: number;
+  preview: string;
+  file: string;
+}
+
+export interface GifPage {
+  items: Gif[];
+  /** The page to ask for next, absent on the last page. */
+  next_page?: number | null;
+}
+
 export interface Attachment {
   id: string;
   filename: string;

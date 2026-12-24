@@ -6,6 +6,7 @@ mod attachments;
 mod channels;
 mod embeds;
 mod expressions;
+mod gifs;
 mod guilds;
 mod health;
 mod media;
@@ -34,6 +35,7 @@ pub fn router() -> Router<AppState> {
         .merge(media::router())
         .merge(attachments::router())
         .merge(embeds::router())
+        .merge(gifs::router())
         .merge(search::router())
         .merge(notifications::router())
         .merge(voice::router())

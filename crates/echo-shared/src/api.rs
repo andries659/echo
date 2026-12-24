@@ -541,6 +541,35 @@ pub struct EmbedImage {
     pub content_type: String,
 }
 
+/// One GIF in the picker. The server finds these through a GIF service, so
+/// the app never contacts the service itself.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Gif {
+    pub id: String,
+    pub title: String,
+    pub width: u32,
+    pub height: u32,
+    /// Opaque signed handle for the small preview: show it from `/gifs/media?t=…`.
+    pub preview: String,
+    /// Opaque signed handle for the full GIF: send it to `POST /channels/{id}/gifs`.
+    pub file: String,
+}
+
+/// One page of GIFs from the trending list or a search.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GifPage {
+    pub items: Vec<Gif>,
+    /// The page to ask for next, or none when this was the last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_page: Option<u32>,
+}
+
+/// `POST /channels/{id}/gifs`: attach a GIF from the picker to the next message.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GifAttachRequest {
+    pub file: String,
+}
+
 /// A file on a message. Fetch it from `/attachments/{id}/{filename}` with your
 /// token; only people who can read the channel can.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

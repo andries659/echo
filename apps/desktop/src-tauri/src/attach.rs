@@ -65,6 +65,24 @@ async fn serve(app: &tauri::AppHandle, path: &str) -> Response<Vec<u8>> {
             }
         };
     }
+    // `gif/<handle>`: a picture in the GIF picker, fetched through the server (the app never contacts the GIF service).
+    if let Some(handle) = path.strip_prefix("gif/") {
+        let state = app.state::<DesktopState>();
+        let manager = state.auth.manager().await;
+        return match manager.gif_media_bytes(handle).await {
+            Ok((bytes, ct)) if SHOWN.contains(&ct.as_str()) => Response::builder()
+                .header(header::CONTENT_TYPE, ct)
+                .header(header::CACHE_CONTROL, "private, max-age=3600")
+                .header("x-content-type-options", "nosniff")
+                .body(bytes)
+                .unwrap_or_else(|_| status(StatusCode::INTERNAL_SERVER_ERROR)),
+            Ok(_) => status(StatusCode::UNSUPPORTED_MEDIA_TYPE),
+            Err(e) => {
+                tracing::warn!(error = %e, "couldn't fetch a GIF preview");
+                status(StatusCode::BAD_GATEWAY)
+            }
+        };
+    }
     let Some((id, name)) = path.split_once('/') else {
         return status(StatusCode::NOT_FOUND);
     };
