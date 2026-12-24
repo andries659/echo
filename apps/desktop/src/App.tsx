@@ -1,3 +1,4 @@
+import { QuickSwitcher } from "./components/layout/QuickSwitcher";
 import { TriangleAlert } from "lucide-react";
 import { useEffect } from "react";
 import { useSpotify } from "./stores/spotify";
@@ -113,6 +114,7 @@ export default function App() {
         </div>
       )}
       <SettingsModal />
+      <QuickSwitcher />
       <ServerCardHost />
       <Toaster />
     </div>

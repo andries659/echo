@@ -1,3 +1,4 @@
+import { drafts } from "../../stores/drafts";
 import { appActive } from "../../lib/notifier";
 import clsx from "clsx";
 import { AlertCircle, ArrowUpDown, Check, Copy, CornerUpLeft, Ellipsis, FileText, MessageCircle, MessagesSquare, Paperclip, Pencil, Pin, RotateCw, Search, SendHorizontal, Smile, SmilePlus, Trash2, Users, X } from "lucide-react";
@@ -1296,10 +1297,17 @@ function Composer({
   onCancelReply: () => void;
 }) {
   const myId = useMe()?.id;
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const text = drafts[dm.id] ?? "";
+  const draftKey = `${myId}:${dm.id}`;
+  const [, redraw] = useState(0);
+  const text = drafts.get(draftKey)?.text ?? "";
   const ref = useRef<HTMLTextAreaElement>(null);
-  const setText = useCallback((v: string) => setDrafts((d) => ({ ...d, [dm.id]: v })), [dm.id]);
+  const setText = useCallback(
+    (v: string) => {
+      drafts.set(draftKey, { text: v, picks: drafts.get(draftKey)?.picks ?? [] });
+      redraw((n) => n + 1);
+    },
+    [draftKey],
+  );
   const uploads = useUploads(dm.id);
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -1308,6 +1316,7 @@ function Composer({
   const blocked = dm.blocked;
   const pool = useMentionPool(dm);
   const picks = useRef<Candidate[]>([]);
+  picks.current = drafts.get(draftKey)?.picks ?? [];
   const [caret, setCaret] = useState(0);
   // Where the caret goes once a picked mention is in the box.
   const pendingCaret = useRef<number | null>(null);
@@ -1409,7 +1418,10 @@ function Composer({
     const before = text.slice(0, q.start);
     const after = text.slice(caret);
     const next = `${before}${c.insert} ${after}`;
-    if (!picks.current.includes(c)) picks.current.push(c);
+    if (!picks.current.includes(c)) {
+      picks.current = [...picks.current, c];
+      drafts.set(draftKey, { text, picks: picks.current });
+    }
     setText(next);
     const pos = before.length + c.insert.length + 1;
     setCaret(pos);
@@ -1429,6 +1441,7 @@ function Composer({
     useLive.getState().send(dm.id, content, reply, uploads.ready);
     uploads.clear();
     picks.current = [];
+    drafts.delete(draftKey);
     setText("");
     onCancelReply();
   };
