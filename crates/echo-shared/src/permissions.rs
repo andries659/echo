@@ -200,6 +200,39 @@ pub fn in_channel(
     p.sanitized()
 }
 
+/// Do the overwrites that apply to this member switch `bit` on? Starts from "off" and follows the
+/// same order as [`in_channel`] (@everyone, then roles, then the member), so a role or person can
+/// be given back something that a channel takes away by default.
+pub fn overwrites_grant(
+    bit: Permissions,
+    guild_id: i64,
+    member_id: i64,
+    member_roles: &[i64],
+    overwrites: &[ChannelOverwrite],
+) -> bool {
+    let mut on = false;
+    let mut step = |allow: Permissions, deny: Permissions| {
+        on = (on && !deny.contains(bit)) || allow.contains(bit);
+    };
+    if let Some(o) = overwrites.iter().find(|o| o.target == Target::Role(guild_id)) {
+        step(o.allow, o.deny);
+    }
+    let (mut allow, mut deny) = (Permissions::NONE, Permissions::NONE);
+    for o in overwrites {
+        if let Target::Role(r) = o.target {
+            if r != guild_id && member_roles.contains(&r) {
+                allow |= o.allow;
+                deny |= o.deny;
+            }
+        }
+    }
+    step(allow, deny);
+    if let Some(o) = overwrites.iter().find(|o| o.target == Target::Member(member_id)) {
+        step(o.allow, o.deny);
+    }
+    on
+}
+
 impl BitOr for Permissions {
     type Output = Self;
     fn bitor(self, rhs: Self) -> Self {
@@ -302,6 +335,24 @@ mod tests {
         // Someone else's member overwrite doesn't touch me.
         let other = [ow(Target::Member(8), Permissions::NONE, Permissions::ALL)];
         assert_eq!(in_channel(b, G, ME, &[], &other), b);
+    }
+
+    #[test]
+    fn overwrites_grant_follows_the_same_order() {
+        let (g, me, r1, r2) = (1, 9, 20, 21);
+        let ow = |t, a, d| ChannelOverwrite { target: t, allow: a, deny: d };
+        let s = Permissions::SEND_MESSAGES;
+        let n = Permissions::NONE;
+        assert!(!overwrites_grant(s, g, me, &[r1], &[]));
+        assert!(overwrites_grant(s, g, me, &[r1], &[ow(Target::Role(r1), s, n)]));
+        assert!(!overwrites_grant(s, g, me, &[r2], &[ow(Target::Role(r1), s, n)]));
+        assert!(overwrites_grant(s, g, me, &[], &[ow(Target::Role(g), s, n)]));
+        // A role allows, the person is denied.
+        assert!(!overwrites_grant(s, g, me, &[r1], &[ow(Target::Role(r1), s, n), ow(Target::Member(me), n, s)]));
+        // Denied by a role, given back to the person.
+        assert!(overwrites_grant(s, g, me, &[r1], &[ow(Target::Role(r1), n, s), ow(Target::Member(me), s, n)]));
+        // One role allows and another denies: the allow wins, as in `in_channel`.
+        assert!(overwrites_grant(s, g, me, &[r1, r2], &[ow(Target::Role(r1), s, n), ow(Target::Role(r2), n, s)]));
     }
 
     #[test]

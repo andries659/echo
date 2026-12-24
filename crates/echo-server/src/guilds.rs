@@ -43,16 +43,35 @@ fn to_shared(o: &Overwrite) -> ChannelOverwrite {
     }
 }
 
-/// Permissions of a member with `member_roles` in a channel with `overwrites`.
+/// Announcement and rules channels are read-only by default: only the owner can write in them,
+/// not even administrators, unless a role or person is given "send messages" there.
+fn owner_only_send(kind: ChannelKind) -> bool {
+    matches!(kind, ChannelKind::Announcement | ChannelKind::Rules)
+}
+
+/// Permissions of a member with `member_roles` in a channel of `kind` with `overwrites`.
 pub fn channel_perms(
     base: Permissions,
     guild_id: i64,
     user: i64,
+    is_owner: bool,
+    kind: ChannelKind,
     member_roles: &[i64],
     overwrites: &[Overwrite],
 ) -> Permissions {
     let ows: Vec<ChannelOverwrite> = overwrites.iter().map(to_shared).collect();
-    permissions::in_channel(base, guild_id, user, member_roles, &ows)
+    let mut p = permissions::in_channel(base, guild_id, user, member_roles, &ows);
+    if owner_only_send(kind)
+        && !is_owner
+        && p.contains(Permissions::SEND_MESSAGES)
+        && !permissions::overwrites_grant(Permissions::SEND_MESSAGES, guild_id, user, member_roles, &ows)
+    {
+        // `has` treats ADMINISTRATOR as everything, so for an administrator the bit goes too, and every
+        // other permission is listed out by itself.
+        let all_bits = if p.is_admin() { p.0 & !Permissions::ADMINISTRATOR.0 } else { p.0 };
+        p = Permissions(all_bits & !Permissions::SEND_MESSAGES.0);
+    }
+    p
 }
 
 fn base_perms(guild: &GuildRow, roles: &[Role], user: i64, member_roles: &[i64]) -> Permissions {
@@ -143,9 +162,9 @@ impl Ctx {
     }
 
     /// The caller's permissions in one of this guild's channels.
-    pub async fn in_channel(&self, state: &AppState, channel: i64) -> AppResult<Permissions> {
+    pub async fn in_channel(&self, state: &AppState, channel: i64, kind: ChannelKind) -> AppResult<Permissions> {
         let ows = store::guilds::channel_overwrites(&state.db, channel).await?;
-        Ok(channel_perms(self.base, self.guild.id, self.user, &self.member_roles, &ows))
+        Ok(channel_perms(self.base, self.guild.id, self.user, self.is_owner(), kind, &self.member_roles, &ows))
     }
 
     /// A channel in this guild the caller can see, with their permissions
@@ -155,7 +174,7 @@ impl Ctx {
             .await?
             .filter(|c| c.guild_id == self.guild.id)
             .ok_or(AppError::NotFound)?;
-        let p = self.in_channel(state, channel).await?;
+        let p = self.in_channel(state, channel, row.kind).await?;
         if !p.contains(Permissions::VIEW_CHANNEL) {
             return Err(AppError::NotFound);
         }
@@ -219,7 +238,8 @@ impl GuildData {
 
     pub fn perms_in(&self, channel: i64, user: i64, member_roles: &[i64]) -> Permissions {
         let base = self.base_for(user, member_roles);
-        channel_perms(base, self.guild.id, user, member_roles, self.ows(channel))
+        let kind = self.channels.iter().find(|c| c.id == channel).map_or(ChannelKind::Text, |c| c.kind);
+        channel_perms(base, self.guild.id, user, self.guild.owner_id == user, kind, member_roles, self.ows(channel))
     }
 
     /// The guild as `user` sees it.
@@ -236,7 +256,7 @@ impl GuildData {
         let perms: HashMap<i64, Permissions> = self
             .channels
             .iter()
-            .map(|c| (c.id, channel_perms(base, self.guild.id, user, member_roles, self.ows(c.id))))
+            .map(|c| (c.id, channel_perms(base, self.guild.id, user, self.guild.owner_id == user, c.kind, member_roles, self.ows(c.id))))
             .collect();
         let visible = |c: &ChannelRow| perms[&c.id].contains(Permissions::VIEW_CHANNEL);
         let channels = self

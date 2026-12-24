@@ -334,3 +334,8 @@ Rebuilt the right-click menus for communities, channels and conversations on a n
 ## Phase 8k: GIFs
 
 A GIF button in the message box opens a picker with trending GIFs and search, powered by Klipy through your own server (the app never contacts Klipy). A picked GIF is sent as a normal animated attachment. Needs `ECHO_KLIPY_KEY` on the server. See [docs/GIFS.md](docs/GIFS.md).
+
+## Phase 8l: announcement and rules channels, role settings layout
+
+- Announcement and rules channels are read-only by default: only the community owner can write in them, not even administrators. A role or a person can still be allowed to write there with a channel permission override ("Send messages" allowed), and a deny override works as usual. The server enforces it (message send, attachments, GIFs, typing) and tells the app, so members see the read-only message box.
+- Role settings: the role list and the permissions editor scroll separately. The save bar ("Save changes" and "Discard") slides in only while you have unsaved changes and folds away after saving or discarding. "Delete role" moved to the end of the editor.

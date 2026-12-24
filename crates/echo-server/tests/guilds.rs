@@ -948,3 +948,57 @@ async fn group_dms() {
     assert_eq!(group.members.len(), 2);
     assert!(group.members.iter().any(|m| m.id == group.owner_id));
 }
+
+#[tokio::test]
+async fn announcement_and_rules_channels_are_owner_only_unless_overridden() {
+    let (_d, p) = tmp();
+    let s = start(&p).await;
+    let a = s.user("alice").await;
+    let b = s.user("bob").await;
+    let c = s.user("cat").await;
+    let g = s.guild(&a, "Club").await;
+    s.join(&a, g.id, &b).await;
+    s.join(&a, g.id, &c).await;
+    let admin = s.role(&a, g.id, "Admin", Permissions::ADMINISTRATOR).await;
+    let poster = s.role(&a, g.id, "Poster", Permissions::NONE).await;
+    assert_eq!(s.give_roles(&a, g.id, &c, &[admin.id]).await.status, StatusCode::OK);
+    let news = s.channel(&a, g.id, "news", "announcement").await;
+    let rules = s.channel(&a, g.id, "the-rules", "rules").await;
+    let chat = s.channel(&a, g.id, "chat", "text").await;
+
+    // The owner writes; members and even administrators can't, but can read.
+    for ch in [news.id, rules.id] {
+        assert_eq!(s.send(&a, ch, "hello").await.status, StatusCode::OK);
+        forbidden(&s.send(&b, ch, "hi").await, "missing_permissions");
+        forbidden(&s.send(&c, ch, "hi").await, "missing_permissions");
+        assert_eq!(s.messages(&b, ch, "").await.len(), 1);
+    }
+    // Ordinary channels are untouched.
+    assert_eq!(s.send(&b, chat.id, "hi").await.status, StatusCode::OK);
+
+    // The permissions the app is told about agree.
+    let seen: Guild = s.fetch_guild(&b, g.id).await.json();
+    let mine = |id| seen.channels.iter().find(|x| x.id == id).unwrap().permissions;
+    assert!(!mine(news.id).contains(Permissions::SEND_MESSAGES));
+    assert!(mine(news.id).contains(Permissions::VIEW_CHANNEL));
+    assert!(mine(chat.id).contains(Permissions::SEND_MESSAGES));
+
+    // A role can be allowed to write there, and only its holders can.
+    let r = s.overwrite(&a, news.id, "role", poster.id, Permissions::SEND_MESSAGES, Permissions::NONE).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    forbidden(&s.send(&b, news.id, "still no").await, "missing_permissions");
+    assert_eq!(s.give_roles(&a, g.id, &b, &[poster.id]).await.status, StatusCode::OK);
+    assert_eq!(s.send(&b, news.id, "now yes").await.status, StatusCode::OK);
+    forbidden(&s.send(&b, rules.id, "not in rules").await, "missing_permissions");
+
+    // A person can be allowed too, and the admin only in the channel they were given.
+    let r = s.overwrite(&a, rules.id, "member", c.id, Permissions::SEND_MESSAGES, Permissions::NONE).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(s.send(&c, rules.id, "admin writes").await.status, StatusCode::OK);
+    forbidden(&s.send(&c, news.id, "not here").await, "missing_permissions");
+
+    // Taking it back away works.
+    let r = s.overwrite(&a, news.id, "member", b.id, Permissions::NONE, Permissions::SEND_MESSAGES).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    forbidden(&s.send(&b, news.id, "denied again").await, "missing_permissions");
+}

@@ -166,7 +166,14 @@ export function GuildSettings({ guildId, onClose }: { guildId: string; onClose: 
           </nav>
         )}
         {current && (
-          <section className={clsx("relative min-w-0 flex-1 overflow-y-auto", narrow ? "push-in px-4 py-4" : "px-10 py-8")}>
+          <section
+            className={clsx(
+              "relative min-w-0 flex-1",
+              // Roles has two lists that each scroll on their own, so the page itself doesn't.
+              current === "roles" && !narrow ? "flex flex-col overflow-hidden" : "overflow-y-auto",
+              narrow ? "push-in px-4 py-4" : "px-10 py-8",
+            )}
+          >
             {narrow && (
               <button
                 type="button"
@@ -194,7 +201,7 @@ export function GuildSettings({ guildId, onClose }: { guildId: string; onClose: 
                 <TemplateForm key={guild.id} guildId={guild.id} onDone={onClose} />
               </div>
             )}
-            {current === "roles" && <RolesSection guild={guild} />}
+            {current === "roles" && <RolesSection guild={guild} split={!narrow} />}
             {current === "members" && <MembersSection guild={guild} />}
             {current === "channels" && <ChannelsSection guild={guild} />}
             {current === "expressions" && <ExpressionsSection guild={guild} />}
@@ -722,7 +729,8 @@ function ServerTagEditor({ guild }: { guild: Guild }) {
 
 // ───────────────────────────── roles ─────────────────────────────
 
-function RolesSection({ guild }: { guild: Guild }) {
+/** `split`: the role list and the editor beside it scroll separately and fill the page. */
+function RolesSection({ guild, split }: { guild: Guild; split: boolean }) {
   const me = useMe();
   const top = myTop(guild, me?.id);
   const [selected, setSelected] = useState<string>(guild.roles[0]?.id ?? guild.id);
@@ -764,18 +772,18 @@ function RolesSection({ guild }: { guild: Guild }) {
   };
 
   return (
-    <div>
+    <div className={clsx(split && "flex min-h-0 flex-1 flex-col")}>
       <Heading title="Roles">
         Roles higher in the list outrank the ones below. You can only edit, assign and move roles below your own highest
         role{isOwner(guild, me?.id) ? " (as the owner, that's all of them)" : ""}.
       </Heading>
       <FormError message={error} />
-      <div className="mt-2 flex flex-col gap-6 lg:flex-row">
-        <div className="lg:w-60 lg:shrink-0">
-          <Button tone="ghost" className="mb-3 w-full" busy={busy} onClick={create}>
+      <div className={clsx("mt-2 flex gap-6", split ? "min-h-0 flex-1 flex-row" : "flex-col")}>
+        <div className={clsx(split && "flex min-h-0 w-60 shrink-0 flex-col")}>
+          <Button tone="ghost" className="mb-3 w-full shrink-0" busy={busy} onClick={create}>
             <Plus className="size-4" /> Create role
           </Button>
-          <ul className="flex flex-col gap-0.5">
+          <ul className={clsx("flex flex-col gap-0.5", split && "min-h-0 flex-1 overflow-y-auto pr-1")}>
             {guild.roles.map((r, idx) => {
               const everyone = r.id === guild.id;
               const editable = everyone || r.position < top;
@@ -823,13 +831,15 @@ function RolesSection({ guild }: { guild: Guild }) {
             })}
           </ul>
         </div>
-        <RoleEditor key={role.id} guild={guild} role={role} editable={role.id === guild.id || role.position < top} />
+        <div className={clsx("min-w-0 flex-1", split && "flex min-h-0 flex-col")}>
+          <RoleEditor key={role.id} guild={guild} role={role} split={split} editable={role.id === guild.id || role.position < top} />
+        </div>
       </div>
     </div>
   );
 }
 
-function RoleEditor({ guild, role, editable }: { guild: Guild; role: Role; editable: boolean }) {
+function RoleEditor({ guild, role, editable, split }: { guild: Guild; role: Role; editable: boolean; split: boolean }) {
   const everyone = role.id === guild.id;
   const [name, setName] = useState(role.name);
   const [color, setColor] = useState<number | null>(role.color);
@@ -870,8 +880,18 @@ function RoleEditor({ guild, role, editable }: { guild: Guild; role: Role; edita
     setBusy(false);
   };
 
+  const discard = () => {
+    setName(role.name);
+    setColor(role.color);
+    setColor2(role.color2 ?? null);
+    setPerms(role.permissions);
+    setHoist(role.hoist);
+    setMentionable(role.mentionable);
+  };
+
   return (
-    <div className="min-w-0 flex-1">
+    <>
+    <div className={clsx(split && "min-h-0 flex-1 overflow-y-auto pr-2")}>
       {!editable && (
         <p className="mb-4 rounded-lg bg-hover/60 px-3 py-2 text-sm text-muted">
           This role is at or above your highest role, so you can look but not change it.
@@ -946,32 +966,34 @@ function RoleEditor({ guild, role, editable }: { guild: Guild; role: Role; edita
         <PermissionToggles perms={perms} onChange={setPerms} />
       </fieldset>
       <FormError message={error} />
+      {editable && !everyone && (
+        <Button tone="danger-outline" className="mt-2 mb-2" disabled={busy} onClick={() => setConfirm(true)}>
+          Delete role
+        </Button>
+      )}
+    </div>
       {editable && (
-        <div className="sticky bottom-0 mt-4 flex flex-wrap gap-2 bg-main py-3">
-          <Button busy={busy} disabled={!dirty} onClick={save}>
-            Save role
-          </Button>
-          {dirty && (
-            <Button
-              tone="ghost"
-              disabled={busy}
-              onClick={() => {
-                setName(role.name);
-                setColor(role.color);
-                setColor2(role.color2 ?? null);
-                setPerms(role.permissions);
-                setHoist(role.hoist);
-                setMentionable(role.mentionable);
-              }}
-            >
-              Undo changes
-            </Button>
+        // Only there while something is changed: it grows in from the bottom and folds away again.
+        <div
+          inert={!dirty}
+          aria-hidden={!dirty}
+          className={clsx(
+            "sticky bottom-0 z-10 grid transition-[grid-template-rows,opacity,transform,visibility] duration-300 ease-out motion-reduce:transition-none",
+            split && "mr-2",
+            dirty ? "visible translate-y-0 grid-rows-[1fr] opacity-100" : "invisible translate-y-2 grid-rows-[0fr] opacity-0",
           )}
-          {!everyone && (
-            <Button tone="danger-outline" className="ml-auto" disabled={busy} onClick={() => setConfirm(true)}>
-              Delete role
-            </Button>
-          )}
+        >
+          <div className="overflow-hidden">
+            <div role="region" aria-label="Unsaved changes" className="mt-3 flex flex-wrap items-center gap-2 rounded-xl bg-raised px-4 py-3 shadow-lg ring-1 ring-line">
+              <p className="mr-auto text-sm font-medium">You have unsaved changes.</p>
+              <Button tone="ghost" disabled={busy} onClick={discard}>
+                Discard
+              </Button>
+              <Button busy={busy} disabled={!dirty} onClick={save}>
+                Save changes
+              </Button>
+            </div>
+          </div>
         </div>
       )}
       {confirm && (
@@ -983,7 +1005,7 @@ function RoleEditor({ guild, role, editable }: { guild: Guild; role: Role; edita
           onConfirm={async () => useLive.getState().putGuild(await api.deleteRole(guild.id, role.id))}
         />
       )}
-    </div>
+    </>
   );
 }
 
