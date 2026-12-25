@@ -25,7 +25,7 @@ export function MemberSidebar() {
     return (
       <aside
         style={{ width }}
-        className="relative flex shrink-0 flex-col overflow-y-auto bg-panel surface-panel"
+        className="relative flex shrink-0 flex-col overflow-y-auto border-l border-line bg-panel surface-panel"
         aria-label="Profile"
       >
         <ProfileCard key={recipient} userId={recipient} />
@@ -42,7 +42,7 @@ export function MemberSidebar() {
 
   if (guild) {
     return (
-      <aside style={{ width }} className="relative flex shrink-0 flex-col bg-panel surface-panel" aria-label="Members">
+      <aside style={{ width }} className="relative flex shrink-0 flex-col border-l border-line bg-panel surface-panel" aria-label="Members">
         <GuildMembers key={guild.id} guild={guild} />
         <ResizeHandle
           edge="left"
@@ -58,7 +58,7 @@ export function MemberSidebar() {
   return (
     <aside
       style={{ width }}
-      className="relative flex shrink-0 flex-col bg-panel surface-panel"
+      className="relative flex shrink-0 flex-col border-l border-line bg-panel surface-panel"
       aria-label="Active now"
     >
       <ActiveNow />

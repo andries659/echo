@@ -43,10 +43,10 @@ fn to_shared(o: &Overwrite) -> ChannelOverwrite {
     }
 }
 
-/// Announcement and rules channels are read-only by default: only the owner can write in them,
+/// Announcement, rules and FAQ channels are read-only by default: only the owner can write in them,
 /// not even administrators, unless a role or person is given "send messages" there.
 fn owner_only_send(kind: ChannelKind) -> bool {
-    matches!(kind, ChannelKind::Announcement | ChannelKind::Rules)
+    matches!(kind, ChannelKind::Announcement | ChannelKind::Rules | ChannelKind::Faq)
 }
 
 /// Permissions of a member with `member_roles` in a channel of `kind` with `overwrites`.

@@ -157,7 +157,7 @@ pub async fn guild_icon_upload(
         .and_then(|v| v.parse::<i64>().ok())
         .map(Snowflake)
         .ok_or_else(|| IpcError::new("bad_request", "Missing community id."))?;
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+    let Some(bytes) = crate::commands::upload_bytes(request.body()) else {
         return Err(IpcError::new("bad_request", "Expected image bytes."));
     };
     if bytes.is_empty() {
@@ -170,7 +170,7 @@ pub async fn guild_icon_upload(
         .auth
         .manager()
         .await
-        .upload_guild_icon(guild_id, bytes.clone())
+        .upload_guild_icon(guild_id, bytes.into_owned())
         .await?)
 }
 
@@ -417,7 +417,7 @@ pub struct RoleRefArgs {
 pub async fn guild_role_icon_upload(state: State<'_, DesktopState>, request: tauri::ipc::Request<'_>) -> IpcResult<Guild> {
     let guild = header_id(&request, "x-echo-guild")?;
     let role = header_id(&request, "x-echo-role")?;
-    let bytes = picture(&request)?.clone();
+    let bytes = picture(&request)?;
     Ok(state.auth.manager().await.set_role_icon(guild, role, bytes).await?)
 }
 
@@ -618,8 +618,8 @@ fn header_text(request: &tauri::ipc::Request<'_>, name: &str) -> String {
         .unwrap_or_default()
 }
 
-fn picture<'a>(request: &'a tauri::ipc::Request<'_>) -> IpcResult<&'a Vec<u8>> {
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+fn picture(request: &tauri::ipc::Request<'_>) -> IpcResult<Vec<u8>> {
+    let Some(bytes) = crate::commands::upload_bytes(request.body()) else {
         return Err(IpcError::new("bad_request", "Expected image bytes."));
     };
     if bytes.is_empty() {
@@ -628,7 +628,7 @@ fn picture<'a>(request: &'a tauri::ipc::Request<'_>) -> IpcResult<&'a Vec<u8>> {
     if bytes.len() > MAX_EXPRESSION {
         return Err(IpcError::new("validation", "That picture is too big."));
     }
-    Ok(bytes)
+    Ok(bytes.into_owned())
 }
 
 /// New emoji. Body: picture bytes; headers `x-echo-guild` and `x-echo-name` (percent-encoded).
@@ -636,7 +636,7 @@ fn picture<'a>(request: &'a tauri::ipc::Request<'_>) -> IpcResult<&'a Vec<u8>> {
 pub async fn guild_emoji_add(state: State<'_, DesktopState>, request: tauri::ipc::Request<'_>) -> IpcResult<Guild> {
     let guild = header_id(&request, "x-echo-guild")?;
     let name = header_text(&request, "x-echo-name");
-    let bytes = picture(&request)?.clone();
+    let bytes = picture(&request)?;
     Ok(state.auth.manager().await.add_emoji(guild, &name, bytes).await?)
 }
 
@@ -664,7 +664,7 @@ pub async fn guild_sticker_add(state: State<'_, DesktopState>, request: tauri::i
     let guild = header_id(&request, "x-echo-guild")?;
     let name = header_text(&request, "x-echo-name");
     let description = header_text(&request, "x-echo-description");
-    let bytes = picture(&request)?.clone();
+    let bytes = picture(&request)?;
     Ok(state.auth.manager().await.add_sticker(guild, &name, &description, bytes).await?)
 }
 
@@ -698,7 +698,7 @@ pub struct GuildRef {
 #[tauri::command]
 pub async fn guild_banner_set(state: State<'_, DesktopState>, request: tauri::ipc::Request<'_>) -> IpcResult<Guild> {
     let guild = header_id(&request, "x-echo-guild")?;
-    let bytes = picture(&request)?.clone();
+    let bytes = picture(&request)?;
     Ok(state.auth.manager().await.upload_guild_banner(guild, bytes).await?)
 }
 

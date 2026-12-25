@@ -1,3 +1,5 @@
+import { useBackHandler } from "../../lib/androidBack";
+import { useExit } from "../../lib/useExit";
 import { Download, FileText, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
@@ -80,18 +82,21 @@ function FileCard({ a }: { a: Attachment }) {
 }
 
 function Lightbox({ a, onClose }: { a: Attachment; onClose: () => void }) {
+  const [leaving, close] = useExit(onClose);
+  // Back on a phone closes the picture before anything behind it.
+  useBackHandler(true, close);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [close]);
   return createPortal(
     <div
       role="dialog"
       aria-modal="true"
       aria-label={a.filename}
-      className="fixed inset-0 z-50 flex flex-col bg-black/80 p-4"
-      onClick={onClose}
+      className={`fixed inset-0 z-50 flex flex-col bg-black/90 px-4 pt-[calc(env(safe-area-inset-top)+1rem)] pb-[calc(env(safe-area-inset-bottom)+1rem)] ${leaving ? "fade-out" : "fade-in"}`}
+      onClick={close}
     >
       <div className="flex items-center gap-3 pb-3 text-white" onClick={(e) => e.stopPropagation()}>
         <p className="min-w-0 flex-1 truncate">
@@ -102,16 +107,16 @@ function Lightbox({ a, onClose }: { a: Attachment; onClose: () => void }) {
             <Download className="size-4" /> Save
           </button>
         )}
-        <button type="button" autoFocus aria-label="Close" onClick={onClose} className="grid size-9 place-items-center rounded-lg hover:bg-white/10">
+        <button type="button" autoFocus aria-label="Close" onClick={close} className="grid size-9 place-items-center rounded-lg hover:bg-white/10">
           <X className="size-5" />
         </button>
       </div>
-      <div className="grid min-h-0 flex-1 place-items-center">
+      <div className="relative min-h-0 flex-1">
         <img
           src={attachmentSrc(a)}
           alt={a.filename}
           onClick={(e) => e.stopPropagation()}
-          className="max-h-full max-w-full rounded object-contain"
+          className={`absolute inset-0 m-auto max-h-full max-w-full rounded object-contain ${leaving ? "zoom-out" : "zoom-in"}`}
         />
       </div>
     </div>,

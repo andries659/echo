@@ -1,3 +1,4 @@
+import { Dropdown } from "../ui/Dropdown";
 import { Check, Copy } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, IpcError } from "../../lib/ipc";
@@ -125,18 +126,13 @@ export function Select({
   return (
     <label className="block">
       <span className="text-[0.8125rem] font-semibold text-muted">{label}</span>
-      <select
+      <Dropdown
         value={value}
         disabled={disabled}
-        onChange={(e) => onChange(e.target.value)}
-        className="mt-1.5 h-10 w-full rounded-lg bg-rail px-2.5 text-[0.9375rem] ring-1 ring-line outline-none focus:ring-2 focus:ring-accent disabled:opacity-60"
-      >
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
+        onChange={onChange}
+        options={options.map((o) => ({ value: String(o.value), label: o.label }))}
+        className="mt-1.5 h-10 w-full px-2.5 text-[0.9375rem]"
+      />
     </label>
   );
 }

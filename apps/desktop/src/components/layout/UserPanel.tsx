@@ -9,13 +9,16 @@ import { useVoice } from "../../stores/voice";
 import { useVoiceStates } from "../../stores/voiceStates";
 import { IconButton } from "../ui/IconButton";
 import { PresenceAvatar, StatusEmoji } from "../presence/StatusIcon";
-import { StatusMenu } from "../presence/StatusMenu";
 import { UserTagChip } from "../guild/RoleIcon";
+import { useNarrow } from "../../lib/media";
+import { ProfileEditor } from "../profile/ProfileEditor";
+import { ProfileFlyout } from "../profile/ProfileFlyout";
+import { ProfileScreen } from "../profile/ProfileScreen";
 
 /**
  * Bottom-left panel: who you're signed in as and how you appear to others.
- * Clicking it opens the status menu (online, idle, do not disturb,
- * invisible, and a shortcut to your account), plus mute and deafen, which
+ * Clicking it opens your profile (a card on desktop, a full screen on
+ * phones), plus mute and deafen, which
  * work while you are in a voice channel and say why otherwise.
  */
 export function UserPanel() {
@@ -24,6 +27,8 @@ export function UserPanel() {
   const live = useLive((s) => s.status.state);
   const anchor = useRef<HTMLButtonElement>(null);
   const [menu, setMenu] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const narrow = useNarrow();
   const shown = usePresence(me?.id ?? "");
   const inVoice = useVoice((s) => s.status === "connected");
   const vs = useVoiceStates((s) => (me ? s.byUser[me.id] : undefined));
@@ -42,9 +47,9 @@ export function UserPanel() {
         ref={anchor}
         type="button"
         onClick={() => setMenu((o) => !o)}
-        aria-haspopup="menu"
+        aria-haspopup="dialog"
         aria-expanded={menu}
-        aria-label={`${displayName(me)}, ${badgeLabel}. Change your status`}
+        aria-label={`${displayName(me)}, ${badgeLabel}. Open your profile`}
         className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-0.5 text-left hover:bg-hover/60"
       >
         <PresenceAvatar user={me} size={32} label={badgeLabel} />
@@ -72,13 +77,18 @@ export function UserPanel() {
           </span>
         </span>
       </button>
-      {menu && (
-        <StatusMenu
+      {menu && !narrow && (
+        <ProfileFlyout
           anchor={anchor.current}
           onClose={() => setMenu(false)}
-          onOpenAccount={() => openSettings("account")}
+          onEdit={() => {
+            setMenu(false);
+            setEditing(true);
+          }}
         />
       )}
+      {menu && narrow && <ProfileScreen onClose={() => setMenu(false)} onEdit={() => setEditing(true)} />}
+      {editing && <ProfileEditor onClose={() => setEditing(false)} />}
       <IconButton
         icon={muted ? MicOff : Mic}
         label={muted ? "Unmute" : "Mute"}

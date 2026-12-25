@@ -773,6 +773,8 @@ pub enum ChannelKind {
     Announcement,
     /// A text channel for a community's rules.
     Rules,
+    /// A text channel of questions and answers.
+    Faq,
     /// A text channel whose messages read like posts.
     Forum,
 }
@@ -787,6 +789,7 @@ impl ChannelKind {
             ChannelKind::Announcement => 5,
             ChannelKind::Rules => 6,
             ChannelKind::Forum => 7,
+            ChannelKind::Faq => 8,
         }
     }
 
@@ -798,6 +801,7 @@ impl ChannelKind {
             5 => ChannelKind::Announcement,
             6 => ChannelKind::Rules,
             7 => ChannelKind::Forum,
+            8 => ChannelKind::Faq,
             _ => return None,
         })
     }
@@ -806,7 +810,7 @@ impl ChannelKind {
     pub fn is_text(self) -> bool {
         matches!(
             self,
-            ChannelKind::Text | ChannelKind::Announcement | ChannelKind::Rules | ChannelKind::Forum
+            ChannelKind::Text | ChannelKind::Announcement | ChannelKind::Rules | ChannelKind::Faq | ChannelKind::Forum
         )
     }
 }

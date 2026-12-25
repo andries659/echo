@@ -355,7 +355,7 @@ export interface LiveSnapshot {
 /** A permission bitfield. Bits go up to 40, so use lib/permissions.ts, not `&`. */
 export type Permissions = number;
 
-export type ChannelKind = "text" | "voice" | "category" | "announcement" | "rules" | "forum";
+export type ChannelKind = "text" | "voice" | "category" | "announcement" | "rules" | "faq" | "forum";
 
 /** Channels that hold messages (everything but voice channels and categories). */
 export const isTextKind = (k: ChannelKind): boolean => k !== "voice" && k !== "category";

@@ -54,7 +54,7 @@ function Block({ title, desc, children }: { title: string; desc?: string; childr
 // ─────────────────────────── server tag ───────────────────────────
 
 /** The one tag you wear beside your name everywhere, from any community you're in. */
-function ServerTagPicker({ me }: { me: SelfUser }) {
+export function ServerTagPicker({ me }: { me: SelfUser }) {
   const guilds = useLive((s) => s.guilds);
   const [busy, setBusy] = useState(false);
   const choices = Object.values(guilds).flatMap((g) =>

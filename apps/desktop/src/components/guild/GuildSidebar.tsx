@@ -84,7 +84,9 @@ export function GuildNav({
   // server already sends them in this order).
   const activeId = paneVisible && view.kind === "channel" && view.guildId === guild.id ? view.channelId : null;
   // "Hide muted channels" leaves out channels you muted, except the one you have open.
-  const shown = (c: GuildChannel) => !hideMuted || c.id === activeId || !channelIsMuted(c.id);
+  // The channel you're in stays marked even while its pane is off screen (phones).
+  const hereId = view.kind === "channel" && view.guildId === guild.id ? view.channelId : null;
+  const shown = (c: GuildChannel) => !hideMuted || c.id === hereId || !channelIsMuted(c.id);
   const loose = guild.channels.filter((c) => c.kind !== "category" && !c.parent_id && shown(c));
   const categories = guild.channels.filter((c) => c.kind === "category");
   const childrenOf = (id: string) => guild.channels.filter((c) => c.parent_id === id && shown(c));
@@ -101,6 +103,7 @@ export function GuildNav({
       channel={c}
       guild={guild}
       active={activeId === c.id}
+      here={hereId === c.id}
       onOpen={() => {
         useLive.getState().openGuildChannel(guild.id, c.id);
         onOpenChannel?.();
@@ -254,7 +257,7 @@ export function GuildNav({
                   </div>
                   {!shut && <ul className="flex flex-col gap-[var(--row-gap)]">{kids.map(row)}</ul>}
                   {/* Collapsed categories still show the open channel, like most chat apps. */}
-                  {shut && <ul>{kids.filter((c) => c.id === activeId).map(row)}</ul>}
+                  {shut && <ul>{kids.filter((c) => c.id === hereId).map(row)}</ul>}
                 </section>
               );
             })}
@@ -330,6 +333,7 @@ function ChannelRow({
   channel: c,
   guild,
   active,
+  here,
   onOpen,
   onEdit,
   onDelete,
@@ -339,6 +343,7 @@ function ChannelRow({
   channel: GuildChannel;
   guild: Guild;
   active: boolean;
+  here: boolean;
   onOpen: () => void;
   onEdit?: () => void;
   onDelete?: () => void;
@@ -363,7 +368,7 @@ function ChannelRow({
       type="button"
       onClick={voice ? () => (joined || busy ? undefined : void joinChannel(c)) : onOpen}
       aria-disabled={(voice && !canJoin) || undefined}
-      aria-current={active || joined ? "page" : undefined}
+      aria-current={here || joined ? "page" : undefined}
       aria-label={
         voice
           ? `${c.name} (voice channel, ${joined ? "connected" : canJoin ? "click to join" : "you can't join"})`
@@ -377,8 +382,8 @@ function ChannelRow({
             : canJoin
               ? "text-muted hover:bg-hover/60 hover:text-fg"
               : "cursor-not-allowed text-faint"
-          : active
-            ? "bg-hover text-fg"
+          : here
+            ? "bg-accent-soft font-semibold text-fg"
             : unread
               ? "font-semibold text-fg hover:bg-hover/60"
               : "text-muted hover:bg-hover/60 hover:text-fg",
@@ -394,6 +399,7 @@ function ChannelRow({
   return (
     <li onContextMenu={(e) => setMenu(contextMenuAt(e))} {...longPress}>
       <div className="group relative">
+      {here && <span aria-hidden className="fade-in absolute inset-y-1.5 left-0 w-1 rounded-full bg-accent" />}
       {unread && <span aria-hidden className="absolute top-1/2 -left-2 h-2 w-1 -translate-y-1/2 rounded-r-full bg-fg" />}
       {voice ? (
         canJoin ? (

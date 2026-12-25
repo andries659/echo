@@ -1,3 +1,4 @@
+import { Dropdown } from "../ui/Dropdown";
 import { drafts } from "../../stores/drafts";
 import { appActive } from "../../lib/notifier";
 import clsx from "clsx";
@@ -34,6 +35,8 @@ import { fileSize, isShownImage } from "../../lib/files";
 import { AttachmentList } from "./Attachments";
 import { EmbedList } from "./Embeds";
 import { MessageText } from "./MessageText";
+import { RulesBar, RulesCard, RulesDialog } from "./Rules";
+import { CARD, parseRules, type CardKind } from "../../lib/rules";
 import { useUploads } from "./useUploads";
 import { CustomEmoji } from "./CustomEmoji";
 import { EmojiInfo } from "./EmojiInfo";
@@ -90,6 +93,8 @@ export interface ChatTarget {
   logLabel: string;
   composerLabel: string;
   placeholder: string;
+  /** A rules or FAQ channel: posting goes through the card setup. */
+  card?: CardKind;
   /** Why you can't post here, if you can't (shown in the composer). */
   blocked: string | null;
   /** You may delete other people's messages (Manage Messages). */
@@ -213,6 +218,9 @@ export function ChatView({ target }: { target: ChatTarget }) {
     const el = scroller.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [openPost, inThread]);
+
+  // The channel where "Plain message" was chosen over the rules setup.
+  const [plainIn, setPlainIn] = useState<string | null>(null);
 
   // Mark read while it's on screen and the window has focus (never from an old window).
   const visible = usePaneVisible();
@@ -345,13 +353,33 @@ export function ChatView({ target }: { target: ChatTarget }) {
         </div>
       )}
           <TypingLine channelId={dm.id} />
-          <Composer
-            key={open?.post.id ?? dm.id}
-            target={inThread && open ? { ...target, placeholder: `Send a message in "${titleOf(open.post)}"` } : target}
-            replyTo={replyTo}
-            replyToFallback={inThread ? (open?.post ?? null) : null}
-            onCancelReply={() => setReplyTo(null)}
-          />
+          {target.card && target.blocked === null && plainIn !== dm.id ? (
+            <RulesBar
+              kind={target.card}
+              key={dm.id}
+              draftKey={`${myId}:${dm.id}`}
+              onSend={(content) => {
+                const emoji = useLive.getState().guilds[target.guildId ?? ""]?.emojis ?? [];
+                useLive.getState().send(dm.id, tokenizeEmoji(content, emoji));
+              }}
+              onPlain={() => setPlainIn(dm.id)}
+            />
+          ) : (
+            <>
+              {target.card && target.blocked === null && (
+                <button type="button" className="mx-4 mb-1 self-end text-sm font-semibold text-accent hover:underline" onClick={() => setPlainIn(null)}>
+                  {CARD[target.card].setup} instead
+                </button>
+              )}
+              <Composer
+                key={open?.post.id ?? dm.id}
+                target={inThread && open ? { ...target, placeholder: `Send a message in "${titleOf(open.post)}"` } : target}
+                replyTo={replyTo}
+                replyToFallback={inThread ? (open?.post ?? null) : null}
+                onCancelReply={() => setReplyTo(null)}
+              />
+            </>
+          )}
         </div>
       )}
       {menu && menuPost && (
@@ -609,14 +637,13 @@ function ForumList({
       <label className="flex w-fit items-center gap-2 rounded-full bg-raised/50 py-1.5 pr-2 pl-3 text-sm text-muted ring-1 ring-line">
         <ArrowUpDown className="size-4" />
         <span className="sr-only">Sort posts by</span>
-        <select
+        <Dropdown
+          aria-label="Sort posts"
           value={sort}
-          onChange={(e) => setSort(e.target.value as ForumSort)}
-          className="cursor-pointer bg-transparent outline-none [&>option]:bg-raised [&>option]:text-fg"
-        >
-          <option value="active">Recently active</option>
-          <option value="posted">Date posted</option>
-        </select>
+          onChange={(v) => setSort(v as ForumSort)}
+          options={[{ value: "active", label: "Recently active" }, { value: "posted", label: "Date posted" }]}
+          className="h-8 px-2.5 text-sm"
+        />
       </label>
 
       {!!forum?.tags.length && (
@@ -885,6 +912,7 @@ function MessageRow({
   const channelId = target.id;
   const canModerate = target.canModerate;
   const shownText = isPost ? bodyOf(m) : m.content;
+  const rules = target.card ? parseRules(m.content, target.card) : null;
   const aimedAtMe = pingsMe(m, useMe()?.id, target.myRoles);
   const [picker, setPicker] = useState(false);
   const pickerBtn = useRef<HTMLButtonElement>(null);
@@ -966,8 +994,18 @@ function MessageRow({
             </time>
           </p>
         )}
-        {editing ? (
+        {editing && rules ? (
+          <>
+            <RulesCard kind={target.card!} data={rules} guildId={target.guildId} emojis={m.emojis} />
+            <RulesEdit m={m} target={target} onDone={() => setEditing(false)} />
+          </>
+        ) : editing ? (
           <EditBox m={m} target={target} onDone={() => setEditing(false)} />
+        ) : rules ? (
+          <>
+            <RulesCard kind={target.card!} data={rules} guildId={target.guildId} emojis={m.emojis} />
+            {m.edited_at && <span className="text-[0.6875rem] text-faint">(edited)</span>}
+          </>
         ) : (
           <p className={clsx("selectable leading-relaxed break-words whitespace-pre-wrap", !shownText && "hidden")}>
             <MessageText text={shownText} guildId={target.guildId} emojis={m.emojis} />
@@ -1174,6 +1212,32 @@ function ReplyPreview({ reply, guildId }: { reply: ReplyRef; guildId?: string })
         <MessageText text={reply.content} guildId={guildId} />
       </span>
     </button>
+  );
+}
+
+/** Editing a rules card reopens the setup, filled in. */
+function RulesEdit({ m, target, onDone }: { m: ChatItem; target: ChatTarget; onDone: () => void }) {
+  const pool = useMentionPool(target);
+  const guildEmoji = useAllEmoji(target.guildId);
+  const kind = target.card!;
+  // Mentions and emoji are shown as typed, and turn back into tokens on save.
+  const [start] = useState(() => {
+    const d = detokenize(m.content, pool);
+    return { picks: d.picks, rules: parseRules(detokenizeEmoji(d.text, guildEmoji), kind) ?? undefined };
+  });
+  return (
+    <RulesDialog
+      kind={kind}
+      draftKey={`edit:${m.id}`}
+      initial={start.rules}
+      submitLabel="Save changes"
+      onClose={onDone}
+      onSubmit={(text) =>
+        useLive
+          .getState()
+          .edit(target.id, m.id, tokenizeEmoji(tokenize(text, withTyped(text, start.picks, pool)), guildEmoji))
+      }
+    />
   );
 }
 

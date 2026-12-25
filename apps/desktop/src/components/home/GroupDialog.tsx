@@ -1,3 +1,4 @@
+import { Dropdown } from "../ui/Dropdown";
 import { useState } from "react";
 import { dmName } from "../../lib/dm";
 import { api, IpcError } from "../../lib/ipc";
@@ -66,25 +67,15 @@ export function GroupDialog({ dm, onClose }: { dm: DmChannel; onClose: () => voi
         </ul>
 
         {group.members.length < 10 && addable.length > 0 && (
-          <select
+          <Dropdown
             value=""
             disabled={busy}
             aria-label="Add a friend"
-            onChange={(e) => {
-              const id = e.target.value;
-              void run(() => api.addGroupMember(dm.id, id));
-            }}
-            className="w-full rounded-lg bg-rail px-3 py-2 text-sm ring-1 ring-line"
-          >
-            <option value="" disabled>
-              Add a friend… (they'll see earlier messages)
-            </option>
-            {addable.map((r) => (
-              <option key={r.user.id} value={r.user.id}>
-                {nameOf(r.user)}
-              </option>
-            ))}
-          </select>
+            placeholder="Add a friend… (they'll see earlier messages)"
+            onChange={(id) => void run(() => api.addGroupMember(dm.id, id))}
+            options={addable.map((r) => ({ value: r.user.id, label: nameOf(r.user) }))}
+            className="w-full px-3 py-2 text-sm"
+          />
         )}
 
         <Button

@@ -25,8 +25,9 @@ export function Sheet({ label, onClose, children }: { label: string; onClose: ()
   useEffect(() => () => clearTimeout(timer.current), []);
   useBackHandler(!closing, close);
 
+  // Only on open: focusing on every render pulls the cursor out of text boxes.
+  useEffect(() => panel.current?.focus(), []);
   useEffect(() => {
-    panel.current?.focus();
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

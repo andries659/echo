@@ -1,3 +1,4 @@
+import { Dropdown } from "../ui/Dropdown";
 import { AlertTriangle, Mic } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, onNativeVoiceLevel } from "../../lib/ipc";
@@ -6,7 +7,7 @@ import { toast } from "../../stores/toast";
 import { useVoice } from "../../stores/voice";
 import { Button } from "../ui/Field";
 
-const select = "mt-1 w-full rounded-lg border border-line bg-main px-3 py-2 text-sm";
+const select = "mt-1 w-full px-3 py-2 text-sm";
 
 export function VoiceSettings() {
   const s = useVoice((v) => v.settings);
@@ -76,39 +77,35 @@ export function VoiceSettings() {
       <div className="mt-6 grid gap-4">
         <label className="block text-sm font-medium">
           Microphone
-          <select
+          <Dropdown
+            aria-label="Microphone"
             className={select}
             value={s.inputDeviceId}
             disabled={!support.microphone}
-            onChange={(e) => void pick(() => changeInput(e.target.value))}
-          >
-            <option value="">System default</option>
-            {devices?.inputs
-              .filter((d) => d.deviceId && d.deviceId !== "default")
-              .map((d, i) => (
-                <option key={d.deviceId} value={d.deviceId}>
-                  {d.label || `Microphone ${i + 1}`}
-                </option>
-              ))}
-          </select>
+            onChange={(v) => void pick(() => changeInput(v))}
+            options={[
+              { value: "", label: "System default" },
+              ...(devices?.inputs ?? [])
+                .filter((d) => d.deviceId && d.deviceId !== "default")
+                .map((d, i) => ({ value: d.deviceId, label: d.label || `Microphone ${i + 1}` })),
+            ]}
+          />
         </label>
         <label className="block text-sm font-medium">
           Speaker
-          <select
+          <Dropdown
+            aria-label="Speaker"
             className={select}
             value={s.outputDeviceId}
             disabled={!support.chooseSpeaker}
-            onChange={(e) => void pick(() => changeOutput(e.target.value))}
-          >
-            <option value="">System default</option>
-            {devices?.outputs
-              .filter((d) => d.deviceId && d.deviceId !== "default")
-              .map((d, i) => (
-                <option key={d.deviceId} value={d.deviceId}>
-                  {d.label || `Speaker ${i + 1}`}
-                </option>
-              ))}
-          </select>
+            onChange={(v) => void pick(() => changeOutput(v))}
+            options={[
+              { value: "", label: "System default" },
+              ...(devices?.outputs ?? [])
+                .filter((d) => d.deviceId && d.deviceId !== "default")
+                .map((d, i) => ({ value: d.deviceId, label: d.label || `Speaker ${i + 1}` })),
+            ]}
+          />
           {!support.chooseSpeaker && (
             <span className="mt-1 block text-xs font-normal text-muted">
               This system's web view can't choose a speaker, so ECHO uses your system's default output.

@@ -1,3 +1,4 @@
+import { Dropdown } from "../ui/Dropdown";
 import clsx from "clsx";
 import {
   ArrowDown,
@@ -1302,20 +1303,14 @@ function ChannelsSection({ guild }: { guild: Guild }) {
         <Icon className="size-4 shrink-0 text-faint" />
         <span className={clsx("min-w-0 flex-1 truncate text-sm", c.kind === "category" && "font-semibold")}>{c.name}</span>
         {c.kind !== "category" && categories.length > 0 && (
-          <select
+          <Dropdown
             aria-label={`Category for ${c.name}`}
             value={c.parent_id ?? ""}
             disabled={busy}
-            onChange={(e) => reparent(c, e.target.value || null)}
-            className="h-8 max-w-40 rounded-md bg-rail px-1.5 text-xs ring-1 ring-line outline-none focus:ring-2 focus:ring-accent"
-          >
-            <option value="">No category</option>
-            {categories.map((cat) => (
-              <option key={cat.id} value={cat.id}>
-                {cat.name}
-              </option>
-            ))}
-          </select>
+            onChange={(v) => reparent(c, v || null)}
+            options={[{ value: "", label: "No category" }, ...categories.map((cat) => ({ value: cat.id, label: cat.name }))]}
+            className="h-8 max-w-40 px-2 text-xs"
+          />
         )}
         <button
           type="button"

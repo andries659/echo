@@ -964,10 +964,11 @@ async fn announcement_and_rules_channels_are_owner_only_unless_overridden() {
     assert_eq!(s.give_roles(&a, g.id, &c, &[admin.id]).await.status, StatusCode::OK);
     let news = s.channel(&a, g.id, "news", "announcement").await;
     let rules = s.channel(&a, g.id, "the-rules", "rules").await;
+    let faq = s.channel(&a, g.id, "faq", "faq").await;
     let chat = s.channel(&a, g.id, "chat", "text").await;
 
     // The owner writes; members and even administrators can't, but can read.
-    for ch in [news.id, rules.id] {
+    for ch in [news.id, rules.id, faq.id] {
         assert_eq!(s.send(&a, ch, "hello").await.status, StatusCode::OK);
         forbidden(&s.send(&b, ch, "hi").await, "missing_permissions");
         forbidden(&s.send(&c, ch, "hi").await, "missing_permissions");

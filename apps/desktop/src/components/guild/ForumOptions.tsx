@@ -1,3 +1,4 @@
+import { Dropdown } from "../ui/Dropdown";
 import { X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import type { ForumSettings } from "../../lib/types";
@@ -26,17 +27,12 @@ function Pick<T extends string | number>({ label, value, options, onChange }: {
 }) {
   return (
     <Row label={label}>
-      <select
-        value={value}
-        onChange={(e) => onChange(options.find(([v]) => String(v) === e.target.value)![0])}
-        className={box}
-      >
-        {options.map(([v, name]) => (
-          <option key={v} value={v}>
-            {name}
-          </option>
-        ))}
-      </select>
+      <Dropdown
+        value={String(value)}
+        onChange={(picked) => onChange(options.find(([v]) => String(v) === picked)![0])}
+        options={options.map(([v, name]) => ({ value: String(v), label: name }))}
+        className="mt-1.5 w-full px-3 py-2 text-[0.9375rem]"
+      />
     </Row>
   );
 }

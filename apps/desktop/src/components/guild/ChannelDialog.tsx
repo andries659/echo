@@ -1,9 +1,12 @@
+import { Dropdown } from "../ui/Dropdown";
 import clsx from "clsx";
-import { Check, Minus, Plus, Trash2, X } from "lucide-react";
+import { Check, Minus, Plus, Trash2, X, Shield } from "lucide-react";
 import { useMemo, useState } from "react";
 import { api, IpcError } from "../../lib/ipc";
 import { contains, has, PERM_GROUPS, roleColor, withBit, type PermName } from "../../lib/permissions";
 import { isTextKind, type ChannelKind, type ForumSettings, type Guild, type GuildChannel, type Overwrite, type OverwriteKind } from "../../lib/types";
+import { Avatar } from "../ui/Avatar";
+import { RoleIcon } from "./RoleIcon";
 import { memberName, useLive } from "../../stores/live";
 import { ConfirmDialog, Dialog } from "../ui/Dialog";
 import { Button, Field, FormError } from "../ui/Field";
@@ -17,6 +20,7 @@ const KIND_LABEL: Record<ChannelKind, string> = {
   category: "Category",
   announcement: "Announcement channel",
   rules: "Rules channel",
+  faq: "FAQ channel",
   forum: "Forum channel",
 };
 
@@ -26,10 +30,11 @@ const KIND_HINT: Record<ChannelKind, string> = {
   category: "Groups channels together.",
   announcement: "News for everyone; members read it.",
   rules: "Your community's rules, in one place.",
+  faq: "Common questions and their answers.",
   forum: "Conversation as a list of posts.",
 };
 
-const CREATE_KINDS: ChannelKind[] = ["text", "voice", "announcement", "rules", "forum"];
+const CREATE_KINDS: ChannelKind[] = ["text", "voice", "announcement", "rules", "faq", "forum"];
 
 /**
  * Create a channel or category, or edit one: its name and topic, its
@@ -315,10 +320,19 @@ function Permissions({ guild, channel }: { guild: Guild; channel: GuildChannel }
   const addable = [
     ...guild.roles
       .filter((r) => r.id !== guild.id && !listed.some((t) => t.kind === "role" && t.id === r.id))
-      .map((r) => ({ value: `role:${r.id}`, label: `Role: ${r.name}` })),
+      .map((r) => ({
+        value: `role:${r.id}`,
+        label: r.name,
+        icon:
+          r.icon_emoji || r.icon_url ? (
+            <RoleIcon role={r} className="size-5 text-center" />
+          ) : (
+            <Shield className="size-4" style={{ color: roleColor(r.color ?? null) ?? "var(--offline)" }} />
+          ),
+      })),
     ...Object.values(members?.byId ?? {})
       .filter((m) => !listed.some((t) => t.kind === "member" && t.id === m.user.id))
-      .map((m) => ({ value: `member:${m.user.id}`, label: `Member: ${memberName(m, m.user)}` })),
+      .map((m) => ({ value: `member:${m.user.id}`, label: memberName(m, m.user), icon: <Avatar user={m.user} size={20} /> })),
   ];
 
   return (
@@ -347,23 +361,18 @@ function Permissions({ guild, channel }: { guild: Guild; channel: GuildChannel }
           })}
         </ul>
         {addable.length > 0 && (
-          <select
+          <Dropdown
             value={adding}
             aria-label="Add a role or member"
-            onChange={(e) => {
-              const [kind, id] = e.target.value.split(":");
+            placeholder="Add a role or member…"
+            onChange={(v) => {
+              const [kind, id] = v.split(":");
               setAdding("");
               if (kind && id) setTarget({ kind: kind as OverwriteKind, id });
             }}
-            className="mt-2 h-9 w-full rounded-lg bg-rail px-2 text-sm ring-1 ring-line outline-none focus:ring-2 focus:ring-accent"
-          >
-            <option value="">Add a role or member…</option>
-            {addable.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
+            options={addable}
+            className="mt-2 h-9 w-full px-2.5 text-sm"
+          />
         )}
       </div>
       <OverwriteEditor

@@ -33,7 +33,7 @@ export function ServerRail() {
   return (
     <nav
       aria-label="Communities"
-      className="flex w-[var(--rail-w)] shrink-0 flex-col items-center gap-2 overflow-y-auto bg-rail surface-rail py-3"
+      className="flex w-[var(--rail-w)] shrink-0 flex-col items-center gap-2 overflow-y-auto border-r border-line bg-rail surface-rail py-3"
     >
       <RailItem label="Home" active={selected === null} unread={dmUnread} pings={dmPings} onClick={() => openHome(!narrow)}>
         <EchoMark className="size-8" />

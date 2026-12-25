@@ -222,6 +222,17 @@ pub async fn account_update_profile(
 /// Largest image the UI may hand over; the server enforces the same limit.
 const MAX_PROFILE_IMAGE: usize = 8 * 1024 * 1024;
 
+/// The bytes of an upload. Desktop sends them as a raw body, but Android's
+/// WebView can't, so there Tauri sends them as a JSON array of numbers.
+pub(crate) fn upload_bytes(body: &tauri::ipc::InvokeBody) -> Option<std::borrow::Cow<'_, [u8]>> {
+    match body {
+        tauri::ipc::InvokeBody::Raw(bytes) => Some(bytes.as_slice().into()),
+        tauri::ipc::InvokeBody::Json(value) => {
+            <Vec<u8> as serde::Deserialize>::deserialize(value).ok().map(Into::into)
+        }
+    }
+}
+
 /// New profile picture or banner. The image bytes are the raw request body
 /// (no base64 detour through JSON); `x-echo-kind` says which one it is.
 #[tauri::command]
@@ -234,7 +245,7 @@ pub async fn profile_media_upload(
         Some("banner") => ProfileMedia::Banner,
         _ => return Err(IpcError::new("bad_request", "Unknown image type.")),
     };
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+    let Some(bytes) = upload_bytes(request.body()) else {
         return Err(IpcError::new("bad_request", "Expected image bytes."));
     };
     if bytes.is_empty() {
@@ -247,7 +258,7 @@ pub async fn profile_media_upload(
         .auth
         .manager()
         .await
-        .upload_profile_media(kind, bytes.clone())
+        .upload_profile_media(kind, bytes.into_owned())
         .await?)
 }
 
@@ -654,7 +665,7 @@ pub async fn attachment_upload(
     let filename = header("x-echo-filename")
         .and_then(echo_shared::pct::decode)
         .ok_or_else(|| IpcError::new("bad_request", "Missing file name."))?;
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+    let Some(bytes) = upload_bytes(request.body()) else {
         return Err(IpcError::new("bad_request", "Expected file bytes."));
     };
     if bytes.is_empty() {
@@ -667,7 +678,7 @@ pub async fn attachment_upload(
         .auth
         .manager()
         .await
-        .upload_attachment(channel, &filename, bytes.clone())
+        .upload_attachment(channel, &filename, bytes.into_owned())
         .await?)
 }
 
@@ -1063,5 +1074,21 @@ pub async fn voice_web_view_report(app: tauri::AppHandle) -> Option<String> {
     {
         let _ = app;
         None
+    }
+}
+
+#[cfg(test)]
+mod upload_bytes_tests {
+    use super::upload_bytes;
+    use tauri::ipc::InvokeBody;
+
+    #[test]
+    fn reads_both_desktop_and_android_bodies() {
+        let raw = InvokeBody::Raw(vec![0, 128, 255]);
+        let json = InvokeBody::Json(serde_json::json!([0, 128, 255]));
+        assert_eq!(upload_bytes(&raw).as_deref(), Some(&[0u8, 128, 255][..]));
+        assert_eq!(upload_bytes(&json).as_deref(), Some(&[0u8, 128, 255][..]));
+        assert!(upload_bytes(&InvokeBody::Json(serde_json::json!({ "a": 1 }))).is_none());
+        assert!(upload_bytes(&InvokeBody::Json(serde_json::json!([256]))).is_none());
     }
 }

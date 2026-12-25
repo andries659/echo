@@ -232,6 +232,7 @@ function channelTarget(guild: Guild, c: GuildChannel): ChatTarget {
     composerLabel: `Message #${c.name}`,
     placeholder: c.kind === "forum" ? "Start a new post" : `Message #${c.name}`,
     forum: c.kind === "forum",
+    card: c.kind === "rules" || c.kind === "faq" ? c.kind : undefined,
     blocked: canSend ? null : "You don't have permission to send messages in this channel.",
     canModerate: has(c.permissions, "MANAGE_MESSAGES"),
     guildId: guild.id,
