@@ -2,7 +2,7 @@ import { Dropdown } from "../ui/Dropdown";
 import { drafts } from "../../stores/drafts";
 import { appActive } from "../../lib/notifier";
 import clsx from "clsx";
-import { AlertCircle, ArrowUpDown, Check, Copy, CornerUpLeft, Ellipsis, FileText, MessageCircle, MessagesSquare, Paperclip, Pencil, Pin, RotateCw, Search, SendHorizontal, Smile, SmilePlus, Trash2, Users, X } from "lucide-react";
+import { Lock, Bookmark, Clock, Flag, Link2, MailOpen, Forward, Volume2, Ban, AlertCircle, ArrowUpDown, AtSign, Check, Copy, CornerUpLeft, Ellipsis, FileText, IdCard, MessageCircle, MessagesSquare, Paperclip, Pencil, Pin, RotateCw, Search, SendHorizontal, Smile, SmilePlus, Trash2, Users, X } from "lucide-react";
 import { dmName } from "../../lib/dm";
 import {
   forwardRef,
@@ -17,7 +17,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { attachmentSrc, IpcError } from "../../lib/ipc";
+import { api, attachmentSrc, IpcError } from "../../lib/ipc";
 import { useCoarse, useNarrow, usePaneVisible } from "../../lib/media";
 import { activeQuery, detokenize, pingsMe, tokenize, withTyped, type Candidate } from "../../lib/mentions";
 import { MESSAGE_MAX, type DmChannel, type GuildEmoji, type ReplyRef } from "../../lib/types";
@@ -26,7 +26,7 @@ import { useUi } from "../../stores/ui";
 import { ContextMenu, type MenuItem } from "../ui/ContextMenu";
 import { ConfirmDialog } from "../ui/Dialog";
 import { NewPostForm } from "./NewPostForm";
-import { nameOf, plainText, typingIn, useLive, type ChatItem } from "../../stores/live";
+import { nameOf, plainText, typingIn, useLive, type ChatItem, releaseUnread } from "../../stores/live";
 import { toast } from "../../stores/toast";
 import { Avatar } from "../ui/Avatar";
 import { PresenceAvatar } from "../presence/StatusIcon";
@@ -38,7 +38,18 @@ import { MessageText } from "./MessageText";
 import { RulesBar, RulesCard, RulesDialog } from "./Rules";
 import { CARD, parseRules, type CardKind } from "../../lib/rules";
 import { useUploads } from "./useUploads";
+import { contextMenuAt } from "../../lib/longPress";
+import { TagLabel } from "./TagLabel";
+import type { ForumTag, PostState } from "../../lib/types";
+import { SearchDialog } from "./SearchDialog";
+import { ReactionEmoji } from "./ReactionEmoji";
+import { LinkPreviews } from "./LinkPreviews";
+import { ForwardDialog } from "./ForwardDialog";
+import { rememberEmoji } from "../../lib/emoji";
 import { CustomEmoji } from "./CustomEmoji";
+import { MessageSheet, type SheetAction, useQuickEmoji } from "./MessageSheet";
+import { useLongPress } from "../../lib/longPress";
+import { copyText } from "../guild/GuildContextMenu";
 import { EmojiInfo } from "./EmojiInfo";
 import { MemberRoleIcon, UserTagChip, useMemberColorRole } from "../guild/RoleIcon";
 import { roleNameStyle } from "../../lib/permissions";
@@ -49,6 +60,10 @@ import { useAllEmoji } from "../../lib/useEmoji";
 import { detokenizeEmoji, emojiRef, tokenizeEmoji, expandShortcodes, activeShortcode, loadEmoji, searchEmoji, parseCustom, type EmojiData } from "../../lib/emoji";
 import { useMentionPool } from "./useMentionPool";
 import { ProfileTrigger } from "../profile/ProfilePopover";
+import { useBackHandler } from "../../lib/androidBack";
+import { ReminderDialog, ReportDialog } from "./MessageExtras";
+import { messageLink } from "../../lib/messageLink";
+import { toggleBookmark, useSaved } from "../../stores/saved";
 
 // Snowflake ids carry their creation time (echo-shared/src/id.rs):
 // ms since ECHO_EPOCH_MS, above 10 worker + 12 sequence bits.
@@ -145,6 +160,8 @@ export function ChatView({ target }: { target: ChatTarget }) {
   const prevHeight = useRef<number | null>(null);
   const items = channel?.items ?? [];
   const [replyTo, setReplyTo] = useState<ChatItem | null>(null);
+  // Someone picked "Mention" on a message; the message box takes it from here.
+  const [mention, setMention] = useState<string | null>(null);
   const myId = useMe()?.id;
   // A forum shows its posts first; one is opened as a thread.
   const [openPost, setOpenPost] = useState<string | null>(null);
@@ -152,12 +169,27 @@ export function ChatView({ target }: { target: ChatTarget }) {
   const [newPost, setNewPost] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ id: string; at: { x: number; y: number } } | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
-  const [pinned, togglePin] = usePinnedPosts();
+  const [myPins, togglePin] = usePinnedPosts();
+  const forumChannel = useLive((s) => (target.guildId && target.forum ? s.guilds[target.guildId]?.channels.find((c) => c.id === dm.id) : undefined));
+  const states = forumChannel?.post_states ?? {};
+  // Pinned for everyone by a moderator, or just for you.
+  const pinned = new Set([...myPins, ...Object.keys(states).filter((id) => states[id].pinned)]);
+  const [full, setFull] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const patchPost = (id: string, patch: Parameters<typeof api.updatePost>[2]) =>
+    void api.updatePost(dm.id, id, patch).catch((e) => toast.error(e instanceof Error ? e.message : String(e)));
   const narrow = useNarrow();
   const posts = useMemo(() => (target.forum ? forumPosts(items) : []), [items, target.forum]);
   const open = openPost ? posts.find((p) => p.post.id === openPost) : undefined;
   const inThread = Boolean(target.forum && open);
-  const showList = Boolean(target.forum && !(narrow && inThread));
+  const showList = Boolean(target.forum && !(inThread && (narrow || full)));
+  const openState = open ? states[open.post.id] : undefined;
+  const locked = !!openState?.locked && !target.canModerate;
+  const openTitle = open ? titleOf(open.post) : null;
+  useEffect(() => {
+    useUi.setState({ openPostRow: openTitle === null ? null : { channelId: dm.id, title: openTitle } });
+    return () => useUi.setState({ openPostRow: null });
+  }, [openTitle, dm.id]);
   // The open post takes the side panel's place.
   useEffect(() => {
     useUi.setState({ postOpen: inThread });
@@ -172,6 +204,7 @@ export function ChatView({ target }: { target: ChatTarget }) {
   const closeThread = () => {
     setOpenPost(null);
     setReplyTo(null);
+    setFull(false);
   };
 
   // Stick to the bottom as messages arrive, unless reading back (or reading
@@ -210,6 +243,9 @@ export function ChatView({ target }: { target: ChatTarget }) {
 
   useEffect(() => {
     atBottom.current = true;
+    return () => {
+      releaseUnread(dm.id);
+    };
   }, [dm.id]);
 
   // Opening a post lands on its newest comment.
@@ -296,6 +332,7 @@ export function ChatView({ target }: { target: ChatTarget }) {
             target={target}
             openId={open?.post.id}
             pinned={pinned}
+            states={states}
             onOpen={openThread}
             onMenu={(id, at) => setMenu({ id, at })}
             newPost={newPost}
@@ -318,6 +355,17 @@ export function ChatView({ target }: { target: ChatTarget }) {
               onClose={closeThread}
             />
           )}
+          {inThread && open && openState?.locked && (
+            <div className="flex items-center gap-3 border-b border-line bg-panel px-4 py-2 text-sm text-muted">
+              <Lock className="size-4 shrink-0" />
+              <span className="min-w-0 flex-1">This post has been locked. Only moderators can send messages.</span>
+              {target.canModerate && (
+                <button type="button" className="shrink-0 rounded-md bg-hover px-3 py-1 font-semibold text-fg" onClick={() => patchPost(open.post.id, { locked: false })}>
+                  Unlock
+                </button>
+              )}
+            </div>
+          )}
           <div
             ref={scroller}
             onScroll={onScroll}
@@ -330,11 +378,11 @@ export function ChatView({ target }: { target: ChatTarget }) {
             {inThread && open ? (
               // A post reads from the bottom up: its title, the post, then the comments.
               <div className="flex min-h-full flex-col justify-end">
-                <PostTitle post={open.post} target={target} />
-                <MessageList items={threadItems} target={target} onReply={setReplyTo} post={open.post} />
+                <PostTitle post={open.post} target={target} tags={forumChannel?.forum?.tags.filter((t) => forumChannel.post_tags?.[open.post.id]?.includes(t.id)) ?? []} />
+                <MessageList items={threadItems} target={target} onReply={setReplyTo} onMention={setMention} post={open.post} />
               </div>
             ) : (
-              <MessageList items={items} target={target} onReply={setReplyTo} />
+              <MessageList items={items} target={target} onReply={setReplyTo} onMention={setMention} />
             )}
           </div>
       {detached && (
@@ -353,7 +401,9 @@ export function ChatView({ target }: { target: ChatTarget }) {
         </div>
       )}
           <TypingLine channelId={dm.id} />
-          {target.card && target.blocked === null && plainIn !== dm.id ? (
+          {inThread && locked ? (
+            <p className="mx-4 mb-4 rounded-lg bg-panel px-4 py-3 text-sm text-muted">You can't send messages in a locked post.</p>
+          ) : target.card && target.blocked === null && plainIn !== dm.id ? (
             <RulesBar
               kind={target.card}
               key={dm.id}
@@ -377,6 +427,8 @@ export function ChatView({ target }: { target: ChatTarget }) {
                 replyTo={replyTo}
                 replyToFallback={inThread ? (open?.post ?? null) : null}
                 onCancelReply={() => setReplyTo(null)}
+                mention={mention}
+                onMentioned={() => setMention(null)}
               />
             </>
           )}
@@ -388,14 +440,30 @@ export function ChatView({ target }: { target: ChatTarget }) {
           label="Post actions"
           onClose={() => setMenu(null)}
           items={postMenu(menuPost.post, {
-            pinned: pinned.has(menuPost.post.id),
-            canDelete: menuPost.post.author.id === myId || target.canModerate,
+            state: states[menuPost.post.id] ?? { closed: false, locked: false, pinned: false },
+            myPin: myPins.has(menuPost.post.id),
+            mine: menuPost.post.author.id === myId,
+            moderator: target.canModerate,
+            tags: forumChannel?.forum?.tags ?? [],
+            applied: forumChannel?.post_tags?.[menuPost.post.id] ?? [],
             onOpen: () => openThread(menuPost.post),
-            onPin: () => togglePin(menuPost.post.id),
+            onFull: () => {
+              openThread(menuPost.post);
+              setFull(true);
+            },
+            onEdit: () => {
+              openThread(menuPost.post);
+              useUi.setState({ editPost: menuPost.post.id });
+            },
+            onMyPin: () => togglePin(menuPost.post.id),
+            onPatch: (patch) => patchPost(menuPost.post.id, patch),
+            onSearch: () => setSearching(true),
+            onLink: () => void copyText(messageLink(target.guildId, dm.id, menuPost.post.id), "the post link"),
             onDelete: () => setDeleting(menuPost.post.id),
           })}
         />
       )}
+      {searching && <SearchDialog onClose={() => setSearching(false)} />}
       {doomed && (
         <ConfirmDialog
           title="Delete post?"
@@ -443,6 +511,7 @@ function MessageList({
   items,
   target,
   onReply,
+  onMention,
   post,
 }: {
   /** The forum post these are, so comments on it don't quote it. */
@@ -450,6 +519,7 @@ function MessageList({
   items: ChatItem[];
   target: ChatTarget;
   onReply: (m: ChatItem) => void;
+  onMention: (userId: string) => void;
 }) {
   // Only messages that arrive while you watch slide in, not history. Your
   // own send animates as its "sending" copy; the confirmed copy that
@@ -457,6 +527,41 @@ function MessageList({
   const [shownAt] = useState(() => Date.now());
   const myId = useMe()?.id;
   let prev: ChatItem | null = null;
+
+  // In servers, messages from people you've blocked fold into one line per run.
+  const rels = useLive((s) => s.relationships);
+  const focus = useLive((s) => s.channels[target.id]?.focus);
+  const [revealed, setRevealed] = useState<Set<string>>(() => new Set());
+  const runs: string[][] = [];
+  const runOf = new Map<string, string[]>();
+  if (target.guildId) {
+    let run: string[] | null = null;
+    let day = "";
+    for (const m of items) {
+      const d = new Date(timeOf(m)).toDateString();
+      if (rels[m.author.id]?.kind !== "blocked" || m.id === post?.id) run = null;
+      else {
+        if (!run || d !== day) runs.push((run = []));
+        run.push(m.id);
+        runOf.set(m.id, run);
+      }
+      day = d;
+    }
+  }
+  // Jumping to a hidden message (a search result) opens its run, and it stays open.
+  const focused = focus ? runOf.get(focus) : undefined;
+  useLayoutEffect(() => {
+    if (focused) setRevealed((r) => new Set([...r, ...focused]));
+  }, [focus]);
+  const isOpen = (run: string[]) => run === focused || run.some((id) => revealed.has(id));
+  const toggleRun = (run: string[]) =>
+    setRevealed((r) => {
+      const next = new Set(r);
+      const open = run.some((id) => r.has(id));
+      for (const id of run) open ? next.delete(id) : next.add(id);
+      return next;
+    });
+
   return (
     <ol>
       {items.map((m) => {
@@ -473,6 +578,8 @@ function MessageList({
           prev.author.id === m.author.id &&
           t - pt < GROUP_MS;
         prev = m;
+        const run = runOf.get(m.id);
+        const hidden = run !== undefined && !isOpen(run);
         return (
           <Fragment key={m.id}>
             {newDay && (
@@ -482,17 +589,28 @@ function MessageList({
                 <span className="h-px flex-1 bg-line" />
               </li>
             )}
-            <MessageRow
+            {run && run[0] === m.id && (
+              <li className="mx-4 mt-3 flex items-center gap-2 py-0.5 text-sm text-muted">
+                <Ban className="size-4 shrink-0" />
+                <span>{run.length === 1 ? "1 blocked message" : `${run.length} blocked messages`}</span>
+                <span aria-hidden>—</span>
+                <button type="button" aria-expanded={!hidden} onClick={() => toggleRun(run)} className="font-semibold text-accent">
+                  {hidden ? "Show" : "Hide"}
+                </button>
+              </li>
+            )}
+            {!hidden && <MessageRow
               m={m}
               grouped={grouped}
               time={t}
               target={target}
               onReply={onReply}
+              onMention={onMention}
               fresh={m.pending === "sending" || (!m.pending && m.author.id !== myId && t > shownAt)}
               onPost={onPost}
               isPost={m.id === post?.id}
               op={post?.author.id === m.author.id}
-            />
+            />}
             {m.id === post?.id && items.length > 1 && <li aria-hidden className="mx-4 mt-3 border-t border-line" />}
           </Fragment>
         );
@@ -565,6 +683,7 @@ function ForumList({
   target,
   openId,
   pinned,
+  states,
   onOpen,
   onMenu,
   newPost,
@@ -574,6 +693,7 @@ function ForumList({
   target: ChatTarget;
   openId?: string;
   pinned: Set<string>;
+  states: Record<string, PostState>;
   onOpen: (post: ChatItem) => void;
   onMenu: (id: string, at: { x: number; y: number }) => void;
   newPost: string | null;
@@ -586,6 +706,8 @@ function ForumList({
   const sort = chosenSort ?? forum?.sort ?? "active";
   const [picked, setPicked] = useState<number[]>([]);
   const posts = useMemo(() => forumPosts(items), [items]);
+  /** Closed, or quiet for a week. */
+  const isOld = (p: ForumPost) => !!states[p.post.id]?.closed || Date.now() - Math.max(timeOf(p.post), ...p.replies.map(timeOf)) > 7 * 86_400_000;
   const needle = query.trim().toLowerCase();
   const shown = useMemo(() => {
     const lastAt = (p: ForumPost) => Math.max(timeOf(p.post), ...p.replies.map(timeOf));
@@ -599,8 +721,11 @@ function ForumList({
     // Posts arrive grouped from oldest to newest; "posted" shows newest first.
     if (sort === "posted") found.sort((a, b) => timeOf(b.post) - timeOf(a.post));
     if (sort === "active") found.sort((a, b) => lastAt(b) - lastAt(a));
-    return found.sort((a, b) => Number(pinned.has(b.post.id)) - Number(pinned.has(a.post.id)));
+    // Pinned first, then what's still going, then the older ones.
+    const rank = (p: ForumPost) => (pinned.has(p.post.id) ? 0 : isOld(p) ? 2 : 1);
+    return found.sort((a, b) => rank(a) - rank(b));
   }, [posts, needle, sort, pinned, picked, channel, forum]);
+  const firstOld = shown.find((p) => !pinned.has(p.post.id) && isOld(p))?.post.id;
 
   const start = () => {
     onNewPost(query.trim());
@@ -634,6 +759,7 @@ function ForumList({
         </div>
       )}
 
+      <div className="flex flex-wrap items-center gap-2">
       <label className="flex w-fit items-center gap-2 rounded-full bg-raised/50 py-1.5 pr-2 pl-3 text-sm text-muted ring-1 ring-line">
         <ArrowUpDown className="size-4" />
         <span className="sr-only">Sort posts by</span>
@@ -645,22 +771,19 @@ function ForumList({
           className="h-8 px-2.5 text-sm"
         />
       </label>
-
-      {!!forum?.tags.length && (
-        <div className="flex flex-wrap gap-2" aria-label="Filter by tag">
-          {forum.tags.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              aria-pressed={picked.includes(t.id)}
-              onClick={() => setPicked((v) => (v.includes(t.id) ? v.filter((x) => x !== t.id) : [...v, t.id]))}
-              className={clsx("rounded-full px-3 py-1 text-xs font-medium ring-1", picked.includes(t.id) ? "bg-accent text-on-accent ring-accent" : "ring-line")}
-            >
-              {t.name}
-            </button>
-          ))}
-        </div>
-      )}
+        {!!forum?.tags.length && <span aria-hidden className="h-6 w-px bg-line" />}
+        {forum?.tags.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            aria-pressed={picked.includes(t.id)}
+            onClick={() => setPicked((v) => (v.includes(t.id) ? v.filter((x) => x !== t.id) : [...v, t.id]))}
+            className={clsx("rounded-full px-3 py-1.5 text-xs font-medium ring-1", picked.includes(t.id) ? "bg-accent text-on-accent ring-accent" : "bg-raised/50 ring-line")}
+          >
+            <TagLabel tag={t} />
+          </button>
+        ))}
+      </div>
 
       {shown.length === 0 ? (
         <div className="px-6 py-16 text-center">
@@ -674,7 +797,9 @@ function ForumList({
         <ul className={forum?.layout === "gallery" ? "grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-4" : "flex flex-col gap-4"}>
           {shown.map((p) => (
             <li key={p.post.id} className="flex flex-col items-start gap-1.5">
+              {p.post.id === firstOld && <p className="mt-1 text-sm text-muted">Older Posts</p>}
               <ForumCard
+                state={states[p.post.id]}
                 entry={p}
                 target={target}
                 selected={p.post.id === openId}
@@ -682,7 +807,7 @@ function ForumList({
                 onOpen={onOpen}
                 onMenu={onMenu}
                 gallery={forum?.layout === "gallery"}
-                tags={forum?.tags.filter((t) => channel?.post_tags?.[p.post.id]?.includes(t.id)).map((t) => t.name) ?? []}
+                tags={forum?.tags.filter((t) => channel?.post_tags?.[p.post.id]?.includes(t.id))?? []}
               />
               {forum?.default_reaction && target.canReact && !p.post.pending && (
                 <button
@@ -691,7 +816,7 @@ function ForumList({
                   aria-pressed={!!p.post.reactions?.find((r) => r.emoji === forum.default_reaction)?.me}
                   className="rounded-full px-2.5 py-0.5 text-sm ring-1 ring-line hover:bg-hover aria-pressed:bg-accent/20 aria-pressed:ring-accent"
                 >
-                  {forum.default_reaction} {p.post.reactions?.find((r) => r.emoji === forum.default_reaction)?.count ?? 0}
+                  <ReactionEmoji value={forum.default_reaction} /> {p.post.reactions?.find((r) => r.emoji === forum.default_reaction)?.count ?? 0}
                 </button>
               )}
             </li>
@@ -711,9 +836,11 @@ function ForumCard({
   onMenu,
   gallery,
   tags,
+  state,
 }: {
+  state?: PostState;
   gallery: boolean;
-  tags: string[];
+  tags: ForumTag[];
   entry: ForumPost;
   target: ChatTarget;
   selected: boolean;
@@ -757,8 +884,8 @@ function ForumCard({
       {tags.length > 0 && (
         <span className="flex flex-wrap gap-1.5">
           {tags.map((t) => (
-            <span key={t} className="rounded-full bg-hover px-2 py-0.5 text-xs font-medium">
-              {t}
+            <span key={t.id} className="rounded-full bg-hover px-2 py-0.5 text-xs font-medium">
+              <TagLabel tag={t} />
             </span>
           ))}
         </span>
@@ -777,7 +904,9 @@ function ForumCard({
           {replies.length}
         </span>
         <span>{ago(last)}</span>
-        {pinned && <Pin className="size-3.5" aria-label="Pinned for you" />}
+        {pinned && <Pin className="size-3.5" aria-label="Pinned" />}
+        {state?.closed && <span className="rounded bg-hover px-1.5 text-xs font-medium">Closed</span>}
+        {state?.locked && <Lock className="size-3.5" aria-label="Locked" />}
       </span>
     </button>
   );
@@ -819,18 +948,52 @@ function copy(text: string): Promise<boolean> {
 
 function postMenu(
   post: ChatItem,
-  o: { pinned: boolean; canDelete: boolean; onOpen: () => void; onPin: () => void; onDelete: () => void },
+  o: {
+    state: PostState;
+    myPin: boolean;
+    mine: boolean;
+    moderator: boolean;
+    tags: ForumTag[];
+    applied: number[];
+    onOpen: () => void;
+    onFull: () => void;
+    onEdit: () => void;
+    onMyPin: () => void;
+    onPatch: (patch: Partial<PostState> & { tags?: number[] }) => void;
+    onSearch: () => void;
+    onLink: () => void;
+    onDelete: () => void;
+  },
 ): MenuItem[] {
+  const sent = !post.pending;
+  // Authors look after their own post until a moderator locks it.
+  const manage = sent && (o.moderator || (o.mine && !o.state.locked));
   const items: MenuItem[] = [
     { kind: "item", label: "Open Post", onSelect: o.onOpen },
-    { kind: "item", label: o.pinned ? "Unpin for me" : "Pin for me", icon: Pin, onSelect: o.onPin },
+    { kind: "item", label: "Open in Full View", onSelect: o.onFull },
     { kind: "separator" },
-    { kind: "item", label: "Copy Post Text", onSelect: () => copy(post.content) },
-    { kind: "item", label: "Copy Post ID", onSelect: () => copy(post.id) },
   ];
-  if (o.canDelete && !post.pending) {
-    items.push({ kind: "separator" }, { kind: "item", label: "Delete Post", danger: true, onSelect: o.onDelete });
+  if (o.mine && sent) items.push({ kind: "item", label: "Edit Post", onSelect: o.onEdit });
+  if (o.moderator && sent) items.push({ kind: "item", label: o.state.pinned ? "Unpin Post" : "Pin Post", icon: Pin, onSelect: () => o.onPatch({ pinned: !o.state.pinned }) });
+  else items.push({ kind: "item", label: o.myPin ? "Unpin for me" : "Pin for me", icon: Pin, onSelect: o.onMyPin });
+  const usable = o.tags.filter((t) => o.moderator || !t.moderated);
+  if (manage && usable.length > 0) {
+    items.push({
+      kind: "submenu",
+      label: "Edit Tags",
+      items: usable.map((t) => {
+        const on = o.applied.includes(t.id);
+        return { kind: "check", label: t.name, checked: on, onSelect: () => o.onPatch({ tags: on ? o.applied.filter((x) => x !== t.id) : [...o.applied, t.id] }) };
+      }),
+    });
   }
+  items.push({ kind: "separator" }, { kind: "item", label: "Search", onSelect: o.onSearch });
+  items.push({ kind: "item", label: "Copy Post Link", onSelect: o.onLink }, { kind: "item", label: "Copy Post ID", onSelect: () => copy(post.id) });
+  if (manage) {
+    items.push({ kind: "separator" }, { kind: "item", label: o.state.closed ? "Reopen Post" : "Close Post", onSelect: () => o.onPatch({ closed: !o.state.closed }) });
+    if (o.moderator) items.push({ kind: "item", label: o.state.locked ? "Unlock Post" : "Lock Post", onSelect: () => o.onPatch({ locked: !o.state.locked }) });
+  }
+  if (sent && (o.mine || o.moderator)) items.push({ kind: "item", label: "Delete Post", danger: true, onSelect: o.onDelete });
   return items;
 }
 
@@ -870,7 +1033,7 @@ function PostHeader({
 }
 
 /** The big heading an open post starts with. */
-function PostTitle({ post, target }: { post: ChatItem; target: ChatTarget }) {
+function PostTitle({ post, target, tags }: { post: ChatItem; target: ChatTarget; tags: ForumTag[] }) {
   const users = useLive((s) => s.users);
   const guild = useLive((s) => (target.guildId ? s.guilds[target.guildId] : undefined));
   return (
@@ -881,6 +1044,15 @@ function PostTitle({ post, target }: { post: ChatItem; target: ChatTarget }) {
       <h2 className="selectable mt-3 font-display text-3xl font-semibold tracking-tight break-words">
         {plainText(titleOf(post), users, guild)}
       </h2>
+      {tags.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {tags.map((t) => (
+            <span key={t.id} className="rounded-full bg-hover px-3 py-1 text-xs font-medium">
+              <TagLabel tag={t} />
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -891,6 +1063,7 @@ function MessageRow({
   time,
   target,
   onReply,
+  onMention,
   fresh,
   onPost,
   isPost,
@@ -907,6 +1080,7 @@ function MessageRow({
   time: number;
   target: ChatTarget;
   onReply: (m: ChatItem) => void;
+  onMention: (userId: string) => void;
   fresh: boolean;
 }) {
   const channelId = target.id;
@@ -915,6 +1089,17 @@ function MessageRow({
   const rules = target.card ? parseRules(m.content, target.card) : null;
   const aimedAtMe = pingsMe(m, useMe()?.id, target.myRoles);
   const [picker, setPicker] = useState(false);
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
+  const [forwarding, setForwarding] = useState(false);
+  const [reminding, setReminding] = useState(false);
+  const [reporting, setReporting] = useState(false);
+  const editAsked = useUi((s) => s.editPost === m.id);
+  useEffect(() => {
+    if (!editAsked) return;
+    setEditing(true);
+    useUi.setState({ editPost: null });
+  }, [editAsked]);
+  const bookmarked = useSaved((s) => s.bookmarks.some((b) => b.messageId === m.id));
   const pickerBtn = useRef<HTMLButtonElement>(null);
   const me = useMe();
   const author = useLive((s) => s.users[m.author.id]) ?? m.author;
@@ -928,10 +1113,15 @@ function MessageRow({
   // Editing is always author-only; moderators can delete anyone's message.
   const canDelete = mine || canModerate;
   const { retry, discard, remove } = useLive.getState();
-  // Touch screens have no hover: tapping your own message shows its actions.
+  // Touch screens have no hover: holding a message opens its actions.
   const coarse = useCoarse();
-  const [tapped, setTapped] = useState(false);
+  const [sheet, setSheet] = useState(false);
   const real = !m.pending;
+  const holdable = coarse && real && !editing;
+  const hold = useLongPress(() => setSheet(true));
+  const myEmoji = useAllEmoji(target.guildId);
+
+  useBackHandler(confirmDelete, () => setConfirmDelete(false));
 
   const doDelete = async () => {
     setBusy(true);
@@ -944,17 +1134,117 @@ function MessageRow({
     }
   };
 
-  return (
+  const plainContent = () => {
+    // Mentions and custom emoji copy as their names; line breaks stay.
+    const { users, guilds } = useLive.getState();
+    const guild = target.guildId ? guilds[target.guildId] : undefined;
+    return m.content.replace(/<[^<>\s]+>/g, (token) => plainText(token, users, guild));
+  };
+  const copyMessage = () => copy(plainContent());
+  const quick = useQuickEmoji(myEmoji);
+  // Android's web view has no speech engine, so the choice is left out there.
+  const speak = () => {
+    speechSynthesis.cancel();
+    speechSynthesis.speak(new SpeechSynthesisUtterance(`${nameOf(author)} said ${plainContent()}`));
+  };
+
+  const sheetGroups = (): SheetAction[][] => {
+    const main: SheetAction[] = [];
+    if (mine) main.push({ label: "Edit Message", icon: Pencil, onSelect: () => setEditing(true) });
+    if (!target.blocked) main.push({ label: "Reply", icon: CornerUpLeft, onSelect: () => onReply(m) });
+    if (m.content && !rules) main.push({ label: "Forward", icon: Forward, onSelect: () => setForwarding(true) });
+    const more: SheetAction[] = [];
+    if (m.content) {
+      more.push({
+        label: "Copy Text",
+        icon: Copy,
+        onSelect: () => void copyMessage().then((ok) => ok && toast.success("Copied the message.")),
+      });
+      if ("speechSynthesis" in window) more.push({ label: "Speak Message", icon: Volume2, onSelect: speak });
+    }
+    if (!mine) {
+      // Rules channels show a setup bar instead of a message box.
+      if (!target.blocked && !target.card) more.push({ label: "Mention", icon: AtSign, onSelect: () => onMention(author.id) });
+      // In a one-to-one chat you are already messaging them.
+      if (target.guildId || useLive.getState().dms[channelId]?.group) {
+        more.push({ label: "Message", icon: MessageCircle, onSelect: () => void useLive.getState().messageUser(author.id) });
+      }
+    }
+    const danger: SheetAction[] = canDelete
+      ? [{ label: "Delete Message", icon: Trash2, danger: true, onSelect: () => setConfirmDelete(true) }]
+      : [];
+    const saved = () => ({ channelId, messageId: m.id, guildId: target.guildId, author: nameOf(author), content: plainContent() });
+    more.push(
+      {
+        label: bookmarked ? "Remove Bookmark" : "Bookmark Message",
+        icon: Bookmark,
+        onSelect: () => toast.success(toggleBookmark(saved()) ? "Bookmarked. Find it in Settings." : "Bookmark removed."),
+      },
+      { label: "Create Reminder", icon: Clock, onSelect: () => setReminding(true) },
+      {
+        label: "Mark Unread",
+        icon: MailOpen,
+        onSelect: () => void useLive.getState().markUnread(channelId, m.id).catch((e) => toast.error(e instanceof Error ? e.message : String(e))),
+      },
+      {
+        label: "Copy Message Link",
+        icon: Link2,
+        onSelect: () => void copyText(messageLink(target.guildId, channelId, m.id), "the message link"),
+      },
+    );
+    if (!mine && target.guildId) danger.push({ label: "Report Message", icon: Flag, danger: true, onSelect: () => setReporting(true) });
+    const ids: SheetAction[] = [{ label: "Copy Message ID", icon: IdCard, onSelect: () => void copyText(m.id, "the message ID") }];
+    return [main, more, danger, ids];
+  };
+
+  // The right-click menu lists the same actions as the touch sheet.
+  const menuItems = (): MenuItem[] => {
+    const out: MenuItem[] = target.canReact ? [{ kind: "item", label: "Add Reaction", icon: SmilePlus, onSelect: () => setPicker(true) }] : [];
+    for (const group of sheetGroups()) {
+      if (!group.length) continue;
+      if (out.length) out.push({ kind: "separator" });
+      out.push(...group.map((a) => ({ kind: "item" as const, ...a })));
+    }
+    return out;
+  };
+
+  // Pickers and popovers opened from a row are portals: their events bubble here through
+  // React, but they aren't part of the message.
+  const inRow = (e: React.SyntheticEvent) => e.currentTarget.contains(e.target as Node);
+
+  const row = (
     <li
       data-mid={m.id}
-      onClick={coarse && real && !editing ? () => setTapped((t) => !t) : undefined}
+      {...(holdable && {
+        ...hold,
+        onPointerDown: (e: React.PointerEvent) => inRow(e) && hold.onPointerDown(e),
+        onClickCapture: (e: React.MouseEvent) => inRow(e) && hold.onClickCapture(e),
+        // Android raises this for a long press too; keep its own menu out of the way.
+        onContextMenu: (e: React.MouseEvent) => {
+          if (!inRow(e)) return;
+          e.preventDefault();
+          setSheet(true);
+        },
+      })}
+      {...(!coarse &&
+        real &&
+        !editing && {
+          onContextMenu: (e: React.MouseEvent) => {
+            // Links and boxes keep the usual menu.
+            if (!inRow(e) || (e.target as Element).closest("a, input, textarea")) return;
+            e.preventDefault();
+            setMenuAt(contextMenuAt(e));
+          },
+        })}
       className={clsx(
         "group relative flex gap-4 hover:bg-hover/40",
+        menuAt && "bg-hover/40",
         aimedAtMe && "bg-accent/10 shadow-[inset_3px_0_0_var(--accent)] hover:bg-accent/15",
         coarse ? "px-3" : "px-4",
         grouped ? "py-0.5" : "mt-3 py-0.5",
         m.pending === "sending" && "opacity-60",
-        tapped && "bg-hover/40",
+        holdable && "msg-hold",
+        sheet && "bg-hover/40",
         fresh && "msg-in",
       )}
     >
@@ -996,15 +1286,14 @@ function MessageRow({
         )}
         {editing && rules ? (
           <>
-            <RulesCard kind={target.card!} data={rules} guildId={target.guildId} emojis={m.emojis} />
+            <RulesCard kind={target.card!} data={rules} guildId={target.guildId} emojis={m.emojis} updatedAt={m.edited_at} />
             <RulesEdit m={m} target={target} onDone={() => setEditing(false)} />
           </>
         ) : editing ? (
           <EditBox m={m} target={target} onDone={() => setEditing(false)} />
         ) : rules ? (
           <>
-            <RulesCard kind={target.card!} data={rules} guildId={target.guildId} emojis={m.emojis} />
-            {m.edited_at && <span className="text-[0.6875rem] text-faint">(edited)</span>}
+            <RulesCard kind={target.card!} data={rules} guildId={target.guildId} emojis={m.emojis} updatedAt={m.edited_at} />
           </>
         ) : (
           <p className={clsx("selectable leading-relaxed break-words whitespace-pre-wrap", !shownText && "hidden")}>
@@ -1016,6 +1305,7 @@ function MessageRow({
             )}
           </p>
         )}
+        {!editing && !rules && <LinkPreviews text={m.content} />}
         {!editing && !!m.attachments?.length && <AttachmentList attachments={m.attachments} />}
         {!editing && m.sticker && (
           <EmojiInfo kind="sticker" item={m.sticker} block>
@@ -1059,12 +1349,12 @@ function MessageRow({
         )}
       </div>
 
-      {real && !editing && !confirmDelete && (
+      {!coarse && real && !editing && !confirmDelete && (
         <div
           onClick={(e) => e.stopPropagation()}
           className={clsx(
             "absolute -top-3 right-4 rounded-md bg-raised p-0.5 shadow-md ring-1 ring-line",
-            coarse ? (tapped ? "pop-in flex" : "hidden") : picker
+            picker
               ? "flex"
               : "hidden group-focus-within:flex group-hover:flex",
           )}
@@ -1077,10 +1367,7 @@ function MessageRow({
                 aria-label="Add a reaction"
                 title="Add reaction"
                 onClick={() => setPicker((v) => !v)}
-                className={clsx(
-                  "grid place-items-center rounded text-muted hover:bg-hover hover:text-fg",
-                  coarse ? "size-10" : "size-7",
-                )}
+                className="grid place-items-center rounded text-muted hover:bg-hover hover:text-fg size-7"
               >
                 <SmilePlus className="size-4" />
               </button>
@@ -1091,7 +1378,6 @@ function MessageRow({
                   custom
                   onPick={(e) => {
                     setPicker(false);
-                    setTapped(false);
                     void useLive.getState().toggleReaction(channelId, m.id, e);
                   }}
                   onClose={() => setPicker(false)}
@@ -1105,13 +1391,9 @@ function MessageRow({
               aria-label="Reply"
               title="Reply"
               onClick={() => {
-                setTapped(false);
                 onReply(m);
               }}
-              className={clsx(
-                "grid place-items-center rounded text-muted hover:bg-hover hover:text-fg",
-                coarse ? "size-10" : "size-7",
-              )}
+              className="grid place-items-center rounded text-muted hover:bg-hover hover:text-fg size-7"
             >
               <CornerUpLeft className="size-4" />
             </button>
@@ -1122,19 +1404,12 @@ function MessageRow({
               aria-label={copied ? "Copied" : "Copy text"}
               title={copied ? "Copied" : "Copy text"}
               onClick={async () => {
-                // Mentions and custom emoji copy as their names; line breaks stay.
-                const { users, guilds } = useLive.getState();
-                const guild = target.guildId ? guilds[target.guildId] : undefined;
-                const text = m.content.replace(/<[^<>\s]+>/g, (token) => plainText(token, users, guild));
-                if (await copy(text)) {
+                if (await copyMessage()) {
                   setCopied(true);
                   setTimeout(() => setCopied(false), 1500);
                 }
               }}
-              className={clsx(
-                "grid place-items-center rounded text-muted hover:bg-hover hover:text-fg",
-                coarse ? "size-10" : "size-7",
-              )}
+              className="grid place-items-center rounded text-muted hover:bg-hover hover:text-fg size-7"
             >
               {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
             </button>
@@ -1145,13 +1420,9 @@ function MessageRow({
               aria-label="Edit message"
               title="Edit"
               onClick={() => {
-                setTapped(false);
                 setEditing(true);
               }}
-              className={clsx(
-                "grid place-items-center rounded text-muted hover:bg-hover hover:text-fg",
-                coarse ? "size-10" : "size-7",
-              )}
+              className="grid place-items-center rounded text-muted hover:bg-hover hover:text-fg size-7"
             >
               <Pencil className="size-4" />
             </button>
@@ -1162,13 +1433,9 @@ function MessageRow({
               aria-label="Delete message"
               title="Delete"
               onClick={() => {
-                setTapped(false);
                 setConfirmDelete(true);
               }}
-              className={clsx(
-                "grid place-items-center rounded text-muted hover:bg-hover hover:text-dnd",
-                coarse ? "size-10" : "size-7",
-              )}
+              className="grid place-items-center rounded text-muted hover:bg-hover hover:text-dnd size-7"
             >
               <Trash2 className="size-4" />
             </button>
@@ -1176,6 +1443,103 @@ function MessageRow({
         </div>
       )}
     </li>
+  );
+
+  const overlays = (menuAt || forwarding || reminding || reporting) && (
+    <li className="contents" onClick={(e) => e.stopPropagation()}>
+      {menuAt && (
+        <ContextMenu
+          at={menuAt}
+          label="Message actions"
+          items={menuItems()}
+          onClose={() => setMenuAt(null)}
+          header={
+            target.canReact && (
+              <div className="mb-1.5 flex gap-1.5">
+                {quick.map((t) => {
+                  const c = parseCustom(t);
+                  return (
+                    <button
+                      key={t}
+                      type="button"
+                      aria-label={`React with ${c ? `:${c.name}:` : t}`}
+                      className="grid h-10 min-w-0 flex-1 place-items-center rounded-md bg-hover/60 text-xl hover:bg-hover"
+                      onClick={() => {
+                        rememberEmoji(t);
+                        void useLive.getState().toggleReaction(channelId, m.id, t);
+                        setMenuAt(null);
+                      }}
+                    >
+                      {c ? <CustomEmoji name={c.name} id={c.id} emojis={myEmoji} /> : t}
+                    </button>
+                  );
+                })}
+              </div>
+            )
+          }
+        />
+      )}
+      {forwarding && <ForwardDialog content={m.content} onClose={() => setForwarding(false)} />}
+      {reminding && (
+        <ReminderDialog
+          message={{ channelId, messageId: m.id, guildId: target.guildId, author: nameOf(author), content: plainContent() }}
+          onClose={() => setReminding(false)}
+        />
+      )}
+      {reporting && <ReportDialog channelId={channelId} messageId={m.id} onClose={() => setReporting(false)} />}
+    </li>
+  );
+
+  if (!coarse)
+    return (
+      <>
+        {row}
+        {overlays}
+      </>
+    );
+  return (
+    <>
+      {row}
+      {overlays}
+      {(sheet || picker) && (
+        // The sheet and picker are portals: stop their swipes and taps reaching the panes behind.
+        <li
+          className="contents"
+          onClick={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          onTouchMove={(e) => e.stopPropagation()}
+          onTouchEnd={(e) => e.stopPropagation()}
+        >
+          {sheet && (
+            <MessageSheet
+              groups={sheetGroups()}
+              react={
+                target.canReact
+                  ? {
+                      emojis: myEmoji,
+                      onPick: (e) => void useLive.getState().toggleReaction(channelId, m.id, e),
+                      onMore: () => setPicker(true),
+                    }
+                  : undefined
+              }
+              onClose={() => setSheet(false)}
+            />
+          )}
+          {picker && (
+            <EmojiPicker
+              anchor={null}
+              guildId={target.guildId}
+              custom
+              onPick={(e) => {
+                setPicker(false);
+                void useLive.getState().toggleReaction(channelId, m.id, e);
+              }}
+              onClose={() => setPicker(false)}
+            />
+          )}
+        </li>
+      )}
+    </>
   );
 }
 
@@ -1192,6 +1556,14 @@ function ReplyPreview({ reply, guildId }: { reply: ReplyRef; guildId?: string })
     el.classList.add("msg-flash");
     setTimeout(() => el.classList.remove("msg-flash"), 1600);
   };
+  const blocked = useLive((s) => !!reply.author && s.relationships[reply.author.id]?.kind === "blocked");
+  if (guildId && blocked && !reply.deleted) {
+    return (
+      <p className="mb-0.5 flex items-center gap-1.5 text-xs text-faint italic">
+        <CornerUpLeft className="size-3.5 shrink-0" /> Replying to a blocked message
+      </p>
+    );
+  }
   if (reply.deleted || !author) {
     return (
       <p className="mb-0.5 flex items-center gap-1.5 text-xs text-faint italic">
@@ -1353,12 +1725,17 @@ function Composer({
   replyTo,
   replyToFallback,
   onCancelReply,
+  mention,
+  onMentioned,
 }: {
   target: ChatTarget;
   replyTo: ChatItem | null;
   /** Sent as the reply when `replyTo` is empty, e.g. comments in a forum thread. */
   replyToFallback?: ChatItem | null;
   onCancelReply: () => void;
+  /** A user to add to the text, from a message's "Mention". */
+  mention: string | null;
+  onMentioned: () => void;
 }) {
   const myId = useMe()?.id;
   const draftKey = `${myId}:${dm.id}`;
@@ -1461,6 +1838,7 @@ function Composer({
   }, [sq, guildEmoji, emojiData, emojiFrom]);
   const emojiMode = emojiOptions.length > 0;
   const open = options.length > 0 || emojiMode;
+  useBackHandler(open, () => setDismissed(true));
   const count = emojiMode ? emojiOptions.length : options.length;
   const shown = Math.min(active, Math.max(count - 1, 0));
 
@@ -1491,6 +1869,21 @@ function Composer({
     setCaret(pos);
     pendingCaret.current = pos;
   };
+
+  useEffect(() => {
+    if (!mention) return;
+    const c = pool.find((x) => x.token === `<@${mention}>`);
+    if (!c) {
+      toast.info("You can't mention them here.");
+    } else {
+      const next = `${text}${text && !/\s$/.test(text) ? " " : ""}${c.insert} `;
+      drafts.set(draftKey, { text: next, picks: [...picks.current.filter((x) => x.token !== c.token), c] });
+      setCaret(next.length);
+      pendingCaret.current = next.length;
+      redraw((n) => n + 1);
+    }
+    onMentioned();
+  }, [mention]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const send = () => {
     const trimmed = text.trim();

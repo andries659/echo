@@ -11,7 +11,9 @@ mod guilds;
 mod health;
 mod media;
 mod notifications;
+mod posts;
 mod relationships;
+mod reports;
 mod search;
 mod templates;
 pub(crate) mod users;
@@ -37,6 +39,8 @@ pub fn router() -> Router<AppState> {
         .merge(embeds::router())
         .merge(gifs::router())
         .merge(search::router())
+        .merge(posts::router())
+        .merge(reports::router())
         .merge(notifications::router())
         .merge(voice::router())
         .merge(crate::gateway::router())

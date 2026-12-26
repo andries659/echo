@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNarrow } from "../../lib/media";
 import { Sheet } from "./Sheet";
+import { useBackHandler } from "../../lib/androidBack";
 
 export interface Action {
   label: string;
@@ -118,6 +119,7 @@ function PointerMenu({
     setPos({ left, top });
   }, [at]);
 
+  useBackHandler(true, onClose);
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
       if (!box.current?.contains(e.target as Node)) onClose();

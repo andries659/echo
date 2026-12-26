@@ -5,7 +5,6 @@ import { api } from "../../lib/ipc";
 import type { SessionInfo } from "../../lib/types";
 import { toast } from "../../stores/toast";
 import { Button } from "../ui/Field";
-import { PrivacyControls } from "./PrivacyControls";
 
 const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
 
@@ -81,10 +80,8 @@ export function SessionsSettings() {
 
   return (
     <div className="max-w-xl">
-      <h2 className="font-display text-2xl font-semibold tracking-tight">Privacy & safety</h2>
-      <p className="mt-1 text-sm text-muted">Who can reach you, and where your account is signed in.</p>
-
-      <PrivacyControls />
+      <h2 className="font-display text-2xl font-semibold tracking-tight">Devices</h2>
+      <p className="mt-1 text-sm text-muted">Where your account is signed in.</p>
 
       <section className="mt-7 border-t border-line pt-6">
         <div className="flex items-center justify-between">

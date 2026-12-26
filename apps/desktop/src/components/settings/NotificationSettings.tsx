@@ -1,4 +1,4 @@
-import { Bell } from "lucide-react";
+import { Bell, ChevronRight, Mic } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, IpcError, type NotificationDiagnosis } from "../../lib/ipc";
 import { askPermission, permission, playPing, showNotification, type Permission } from "../../lib/notifier";
@@ -7,18 +7,15 @@ import { useMe } from "../../stores/auth";
 import { useLive } from "../../stores/live";
 import { toast } from "../../stores/toast";
 import { Button } from "../ui/Field";
+import { useUi } from "../../stores/ui";
+import { Group, Row, Switch } from "./parts";
 
 type Key = "desktop" | "sounds" | "previews";
-
-const ROWS: { key: Key; label: string; help: string }[] = [
-  { key: "desktop", label: "System notifications", help: "Show a notification when a message arrives and ECHO isn't in front." },
-  { key: "sounds", label: "Sounds", help: "Play a short sound for a new message you're not looking at." },
-  { key: "previews", label: "Message previews", help: "Show the message text in notifications. Off shows just “New message”." },
-];
 
 export function NotificationSettings() {
   const notif = useLive((s) => s.notif);
   const dnd = useMe()?.presence_pref === "dnd";
+  const openSettings = useUi((s) => s.openSettings);
   const [saving, setSaving] = useState<Key | null>(null);
   const [perm, setPerm] = useState<Permission>("unknown");
   const [diag, setDiag] = useState<NotificationDiagnosis | null>(null);
@@ -50,38 +47,45 @@ export function NotificationSettings() {
 
   return (
     <div className="max-w-xl">
-      <h2 className="font-display text-2xl font-semibold tracking-tight">Notifications</h2>
+      <h2 className="sr-only">Notifications</h2>
       {dnd && (
-        <p className="mt-4 rounded-lg bg-dnd/10 px-3 py-2 text-sm text-dnd">
+        <p className="mb-4 rounded-lg bg-dnd/10 px-3 py-2 text-sm text-dnd">
           You're set to Do not disturb, so no sounds or notifications play. Messages still count and show badges.
         </p>
       )}
       {!notif ? (
-        <p className="mt-6 text-sm text-muted">Loading your settings…</p>
+        <p className="text-sm text-muted">Loading your settings…</p>
       ) : (
-        <ul className="mt-6 flex flex-col divide-y divide-line rounded-xl border border-line">
-          {ROWS.map((r) => (
-            <li key={r.key} className="flex items-center gap-4 px-4 py-3">
-              <div className="min-w-0 flex-1">
-                <p className="font-medium">{r.label}</p>
-                <p className="text-sm text-muted">{r.help}</p>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={notif[r.key]}
-                aria-label={r.label}
-                disabled={saving === r.key}
-                onClick={() => void toggle(r.key, !notif[r.key])}
-                className={`relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-60 ${notif[r.key] ? "bg-accent" : "bg-hover ring-1 ring-line"}`}
-              >
-                <span
-                  className={`absolute top-0.5 left-0.5 size-5 rounded-full bg-white shadow transition-transform ${notif[r.key] ? "translate-x-5" : ""}`}
-                />
+        <>
+          <Group title="Overview">
+            <Row
+              label="Enable Desktop Notifications"
+              desc="Show a notification when a message arrives and ECHO isn't in front."
+              action={<Switch label="Enable desktop notifications" on={notif.desktop} disabled={saving === "desktop"} onChange={(on) => void toggle("desktop", on)} />}
+            />
+            <Row
+              label="Message Previews"
+              desc="Show the message text in notifications. Off shows just “New message”."
+              action={<Switch label="Message previews" on={notif.previews} disabled={saving === "previews"} onChange={(on) => void toggle("previews", on)} />}
+            />
+          </Group>
+          <Group title="Sounds">
+            <Row
+              label="New Message"
+              desc="Play a short sound for a new message you're not looking at."
+              action={<Switch label="New message sound" on={notif.sounds} disabled={saving === "sounds"} onChange={(on) => void toggle("sounds", on)} />}
+            >
+              <button type="button" onClick={playPing} className="text-sm font-medium text-accent">
+                Preview Sound
               </button>
-            </li>
-          ))}
-        </ul>
+            </Row>
+            <button type="button" onClick={() => openSettings("voice")} className="flex min-h-12 items-center gap-3 rounded-md text-left hover:bg-hover/40">
+              <Mic className="size-5 text-muted" />
+              <span className="flex-1 text-[0.9375rem] font-semibold">Voice & video</span>
+              <ChevronRight className="size-5 text-muted" />
+            </button>
+          </Group>
+        </>
       )}
       <div className="mt-5 flex items-center gap-3">
         <Button tone="ghost" onClick={() => void test()}>

@@ -1,6 +1,6 @@
 import clsx from "clsx";
 import { useId, type CSSProperties } from "react";
-import { Music } from "lucide-react";
+import { Ban, Music } from "lucide-react";
 import { useLive } from "../../stores/live";
 import { PRESENCE_LABEL, useCustomStatus, usePresence, useStatusLine, type Shown } from "../../stores/presence";
 import { parseCustom } from "../../lib/emoji";
@@ -168,7 +168,18 @@ export function PresenceAvatar({
   const typing = useLive((s) => !!typingIn && (s.typing[typingIn]?.[user.id] ?? 0) > Date.now());
   const live = usePresence(user.id);
   const status = override ?? live;
+  const blocked = useLive((s) => s.relationships[user.id]?.kind === "blocked");
   const icon = Math.max(8, Math.round(size * 0.27));
+  // Someone you've blocked: dimmed, with a blocked mark where the status would be.
+  if (blocked)
+    return (
+      <span role="img" aria-label="Blocked" title="Blocked" className={clsx("relative inline-block shrink-0 rounded-full", className)} style={{ width: size, height: size }}>
+        <Avatar user={user} size={size} />
+        <span className="absolute inset-0 grid place-items-center rounded-full bg-black/65 text-white">
+          <Ban style={{ width: size * 0.5, height: size * 0.5 }} />
+        </span>
+      </span>
+    );
   if (hideStatus || user.deleted) return <Avatar user={user} size={size} className={className} />;
 
   // The badge is a circle of `icon + 2 * BADGE_PAD` whose centre sits just

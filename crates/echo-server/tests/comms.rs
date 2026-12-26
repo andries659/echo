@@ -410,7 +410,7 @@ async fn friend_request_accept_and_remove_reach_both_sides_live() {
 }
 
 #[tokio::test]
-async fn blocking_is_silent_and_stops_requests_messages_and_typing() {
+async fn blocking_stops_requests_messages_and_typing() {
     let (_d, p) = tmp();
     let s = start(&p).await;
     let ann = s.user("ann").await;
@@ -432,11 +432,15 @@ async fn blocking_is_silent_and_stops_requests_messages_and_typing() {
         .await;
     assert!(s.relationships(&ann).await.is_empty());
 
-    // Her new request looks sent but never reaches him.
+    // Her new request is refused, in the same words as closed requests.
     let r = s
         .post(&ann, "/relationships", json!({"username": "bob"}))
         .await;
-    assert_eq!(r.json::<Relationship>().kind, RelationshipKind::Outgoing);
+    assert_eq!(
+        (r.status, r.code()),
+        (StatusCode::FORBIDDEN, "requests_closed")
+    );
+    assert!(s.relationships(&ann).await.is_empty());
     let bobs = s.relationships(&bob).await;
     assert_eq!(bobs.len(), 1);
     assert_eq!(bobs[0].kind, RelationshipKind::Blocked);
@@ -1325,4 +1329,28 @@ async fn strangers_and_blocked_people_never_see_presence() {
     assert!(list.is_empty(), "{list:?}");
     let prof: UserProfile = s.get(&ann, &format!("/users/{}", bob.id)).await.json();
     assert_eq!(prof.presence, Presence::Offline);
+}
+
+#[tokio::test]
+async fn unread_moves_the_read_position_back() {
+    let (_d, p) = tmp();
+    let s = start(&p).await;
+    let ann = s.user("ann").await;
+    let bob = s.user("bob").await;
+    s.befriend(&ann, &bob).await;
+    let dm = s.dm(&ann, &bob).await;
+    assert_eq!(s.send(&ann, dm.id, "hi").await.status, StatusCode::OK);
+    let id = s.messages(&bob, dm.id, "").await[0].id;
+    let (mut gw, _) = Gw::connect(&s, &bob).await;
+    let r = s
+        .post(&bob, &format!("/channels/{}/unread", dm.id), json!({"message_id": id}))
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    gw.expect("unread", |e| matches!(e, Event::ChannelUnread { message_id, .. } if *message_id == id))
+        .await;
+    // Only community messages can be reported.
+    let r = s
+        .post(&bob, &format!("/channels/{}/messages/{}/report", dm.id, id), json!({"reason": "x"}))
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
 }

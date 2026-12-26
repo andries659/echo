@@ -781,6 +781,7 @@ pub struct ChannelRow {
     pub last_message_id: Option<i64>,
     pub forum: Option<ForumSettings>,
     pub post_tags: std::collections::HashMap<String, Vec<u32>>,
+    pub post_states: std::collections::HashMap<String, echo_shared::api::PostState>,
 }
 
 const CHANNEL_COLS: &str = "id, guild_id, kind, name, topic, parent_id, position, last_message_id, forum_settings";
@@ -807,6 +808,7 @@ fn channel_from_row(r: &AnyRow) -> Result<Option<ChannelRow>, sqlx::Error> {
                 .unwrap_or_default()
         }),
         post_tags: Default::default(),
+        post_states: Default::default(),
     }))
 }
 
@@ -834,6 +836,20 @@ pub async fn channels(db: &Db, guild: i64) -> Result<Vec<ChannelRow>, sqlx::Erro
         let tags: String = r.try_get("tags")?;
         if let Some(c) = all.iter_mut().find(|c| c.id == channel) {
             c.post_tags.insert(message.to_string(), serde_json::from_str(&tags).unwrap_or_default());
+        }
+    }
+    let rows = sqlx::query(
+        "SELECT p.channel_id, p.message_id, p.closed, p.locked, p.pinned FROM post_state p \
+         JOIN channels c ON c.id = p.channel_id WHERE c.guild_id = $1",
+    )
+    .bind(guild)
+    .fetch_all(&db.pool)
+    .await?;
+    for r in &rows {
+        let channel: i64 = r.try_get("channel_id")?;
+        let message: i64 = r.try_get("message_id")?;
+        if let Some(c) = all.iter_mut().find(|c| c.id == channel) {
+            c.post_states.insert(message.to_string(), super::posts::from_row(r)?);
         }
     }
     Ok(display_order(all))
@@ -1339,6 +1355,7 @@ mod tests {
             topic: None,
             forum: None,
             post_tags: Default::default(),
+        post_states: Default::default(),
             parent_id: parent,
             position,
             last_message_id: None,

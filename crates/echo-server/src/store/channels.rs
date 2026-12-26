@@ -249,6 +249,20 @@ pub async fn rename_group(db: &Db, channel: i64, name: Option<&str>) -> Result<(
 /// channel's newest message also clears its mention count (a partial read
 /// leaves it, since later pings may still be unread). Returns whether
 /// anything changed.
+pub async fn unread(db: &Db, user: i64, channel_id: i64, message_id: i64) -> Result<(), sqlx::Error> {
+    // Ids only need to compare, so one less than the message means "read up to just before it".
+    sqlx::query(
+        "INSERT INTO read_states (user_id, channel_id, last_read_id, mention_count) VALUES ($1, $2, $3, 0) \
+         ON CONFLICT (user_id, channel_id) DO UPDATE SET last_read_id = excluded.last_read_id",
+    )
+    .bind(user)
+    .bind(channel_id)
+    .bind(message_id.saturating_sub(1))
+    .execute(&db.pool)
+    .await?;
+    Ok(())
+}
+
 pub async fn ack(
     db: &Db,
     user: i64,

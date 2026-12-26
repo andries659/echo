@@ -14,6 +14,7 @@ import { SettingsModal } from "./components/settings/SettingsModal";
 import { EchoMark } from "./components/ui/Logo";
 import { Toaster } from "./components/ui/Toaster";
 import { ServerCardHost } from "./components/guild/ServerCardDialog";
+import { RequestFailedHost } from "./components/ui/RequestFailed";
 import { useAuth } from "./stores/auth";
 import { useConnection } from "./stores/connection";
 import { setLiveSelf, useLive } from "./stores/live";
@@ -21,6 +22,7 @@ import { useNarrow } from "./lib/media";
 import { useAndroidBack } from "./lib/androidBack";
 import { usePrefs } from "./stores/prefs";
 import { useUi } from "./stores/ui";
+import { ReminderHost } from "./components/chat/MessageExtras";
 
 export default function App() {
   const prefs = usePrefs((s) => s.prefs);
@@ -116,6 +118,8 @@ export default function App() {
       <SettingsModal />
       <QuickSwitcher />
       <ServerCardHost />
+      <RequestFailedHost />
+      <ReminderHost />
       <Toaster />
     </div>
   );

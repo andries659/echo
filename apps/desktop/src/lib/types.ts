@@ -280,6 +280,7 @@ export type GatewayEvent =
   | { t: "channel_create"; d: DmChannel }
   | { t: "channel_delete"; d: { channel_id: string } }
   | { t: "channel_ack"; d: { channel_id: string; message_id: string } }
+  | { t: "channel_unread"; d: { channel_id: string; message_id: string } }
   | { t: "typing_start"; d: { channel_id: string; user_id: string; at: number } }
   | { t: "relationship_upsert"; d: Relationship }
   | { t: "relationship_remove"; d: { user_id: string } }
@@ -389,7 +390,7 @@ export interface Overwrite {
 
 export interface ForumSettings {
   guidelines: string;
-  tags: { id: number; name: string }[];
+  tags: ForumTag[];
   require_tag: boolean;
   default_reaction: string | null;
   post_slowmode: number;
@@ -404,6 +405,7 @@ export interface GuildChannel {
   forum?: ForumSettings;
   /** Tags on forum posts, by message id. */
   post_tags?: Record<string, number[]>;
+  post_states?: Record<string, PostState>;
   id: string;
   guild_id: string;
   kind: ChannelKind;
@@ -639,4 +641,28 @@ export interface ServerCard {
   created_at: number;
   member: boolean;
   joinable: boolean;
+}
+
+export interface MessageReport {
+  message_id: string;
+  channel_id: string;
+  reporter_id: string;
+  reporter: string;
+  author: string | null;
+  content: string;
+  reason: string;
+  created_at: number;
+}
+
+export interface ForumTag {
+  id: number;
+  name: string;
+  emoji?: string | null;
+  moderated?: boolean;
+}
+
+export interface PostState {
+  closed: boolean;
+  locked: boolean;
+  pinned: boolean;
 }

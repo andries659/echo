@@ -309,6 +309,49 @@ impl SessionManager {
             .await
     }
 
+    pub async fn unread(&self, channel: Snowflake, message_id: Snowflake) -> Result<(), ClientError> {
+        self.authed_empty(
+            Method::POST,
+            &format!("channels/{channel}/unread"),
+            Some(&AckRequest { message_id }),
+        )
+        .await
+    }
+
+    pub async fn report_message(
+        &self,
+        channel: Snowflake,
+        message: Snowflake,
+        reason: String,
+    ) -> Result<(), ClientError> {
+        self.authed_empty(
+            Method::POST,
+            &format!("channels/{channel}/messages/{message}/report"),
+            Some(&ReportRequest { reason }),
+        )
+        .await
+    }
+
+    pub async fn reports(&self, guild: Snowflake) -> Result<Vec<MessageReport>, ClientError> {
+        self.authed_json(Method::GET, &format!("guilds/{guild}/reports"), NO_BODY)
+            .await
+    }
+
+    pub async fn dismiss_report(&self, guild: Snowflake, message: Snowflake) -> Result<(), ClientError> {
+        self.authed_empty(Method::DELETE, &format!("guilds/{guild}/reports/{message}"), NO_BODY)
+            .await
+    }
+
+    pub async fn update_post(
+        &self,
+        channel: Snowflake,
+        message: Snowflake,
+        req: &UpdatePostRequest,
+    ) -> Result<(), ClientError> {
+        self.authed_empty(Method::PATCH, &format!("channels/{channel}/posts/{message}"), Some(req))
+            .await
+    }
+
     pub async fn ack(&self, channel: Snowflake, message_id: Snowflake) -> Result<(), ClientError> {
         self.authed_empty(
             Method::POST,

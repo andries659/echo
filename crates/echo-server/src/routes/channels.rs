@@ -54,6 +54,7 @@ pub fn router() -> Router<AppState> {
         )
         .route("/channels/{id}/typing", post(typing))
         .route("/channels/{id}/ack", post(ack))
+        .route("/channels/{id}/unread", post(unread))
 }
 
 async fn list_dms(
@@ -351,9 +352,31 @@ async fn send_message(
     if let Some(settings) = forum_row.as_ref().and_then(|c| c.forum.as_ref()) {
         let comment = reply_to.is_some();
         if !comment {
-            tags = settings.tags.iter().map(|t| t.id).filter(|t| req.tags.contains(t)).collect();
-            if settings.require_tag && tags.is_empty() {
+            let moderator = access.has(Permissions::MANAGE_MESSAGES);
+            let allowed = || settings.tags.iter().filter(|t| moderator || !t.moderated);
+            tags = allowed().map(|t| t.id).filter(|t| req.tags.contains(t)).collect();
+            // Nothing to require of someone who may not apply any of them.
+            if settings.require_tag && tags.is_empty() && allowed().next().is_some() {
                 return Err(AppError::BadRequest("Pick at least one tag for your post.".into()));
+            }
+        }
+        if let Some(parent) = reply_to {
+            let root = store::posts::root_of(&state.db, parent).await?;
+            let mut post = store::posts::state(&state.db, root).await?;
+            if post.locked && !access.has(Permissions::MANAGE_MESSAGES) {
+                return Err(AppError::coded(
+                    StatusCode::FORBIDDEN,
+                    "post_locked",
+                    "This post is locked. Only moderators can send messages.",
+                ));
+            }
+            // Talking in a closed post opens it again.
+            if post.closed && !post.locked {
+                post.closed = false;
+                store::posts::set_state(&state.db, id.0, root, post).await?;
+                if let Some(c) = &forum_row {
+                    crate::guilds::broadcast(&state, c.guild_id).await?;
+                }
             }
         }
         let wait = if comment { settings.message_slowmode } else { settings.post_slowmode };
@@ -755,6 +778,25 @@ async fn ack(
             },
         );
     }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// "Mark unread": move the caller's read position back to just before a message.
+async fn unread(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<Snowflake>,
+    Json(req): Json<AckRequest>,
+) -> AppResult<StatusCode> {
+    access(&state, id.0, auth.user_id).await?;
+    store::channels::unread(&state.db, auth.user_id, id.0, req.message_id.0).await?;
+    state.hub.dispatch(
+        auth.user_id,
+        Event::ChannelUnread {
+            channel_id: id,
+            message_id: req.message_id,
+        },
+    );
     Ok(StatusCode::NO_CONTENT)
 }
 

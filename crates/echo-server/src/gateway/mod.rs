@@ -93,7 +93,11 @@ async fn serve(state: &AppState, sink: &mut Sink, stream: &mut Stream) -> Result
                         return Err(c);
                     }
                 };
-                send(sink, &ServerFrame::Ready(Box::new(ready))).await?;
+                let text = serde_json::to_string(&ServerFrame::Ready(Box::new(ready))).map_err(|e| {
+                    tracing::error!(error = %e, "failed to serialise gateway frame");
+                    Closing(1011, "server error")
+                })?;
+                send_as(state, user_id, sink, &text).await?;
                 tracing::debug!(user_id, session = %session.id, "gateway identified");
                 // Friends see them come online (idempotent if they already were).
                 presence::announce_logged(state, user_id).await;
@@ -120,7 +124,7 @@ async fn serve(state: &AppState, sink: &mut Sink, stream: &mut Stream) -> Result
                         )
                         .await?;
                         for f in replay {
-                            send_text(sink, &f).await?;
+                            send_as(state, user_id, sink, &f).await?;
                         }
                         tracing::debug!(user_id, session = %session.id, "gateway resumed");
                         // If the blip outlasted the grace period, friends were told
@@ -159,7 +163,7 @@ async fn pump(
                 Err(c) => break Err(c),
             },
             out = rx.recv() => match out {
-                Some(Outbound::Frame(f)) => if let Err(c) = send_text(sink, &f).await { break Err(c) },
+                Some(Outbound::Frame(f)) => if let Err(c) = send_as(state, session.user_id, sink, &f).await { break Err(c) },
                 Some(Outbound::Close(code, reason)) => break Err(Closing(code, reason)),
                 // The hub dropped us: too slow to keep up. Events stay buffered.
                 None => break Err(Closing(close::TOO_SLOW, "too far behind; resume")),
@@ -253,6 +257,19 @@ async fn send(sink: &mut Sink, frame: &ServerFrame) -> Result<(), Closing> {
         Closing(1011, "server error")
     })?;
     send_text(sink, &text).await
+}
+
+/// [`send_text`], minus what people who've blocked `viewer` keep from them.
+async fn send_as(state: &AppState, viewer: i64, sink: &mut Sink, text: &str) -> Result<(), Closing> {
+    let scrubbed = crate::block_filter::scrub(state, viewer, text.as_bytes()).await.map_err(|e| {
+        // Closing is safer than sending it unfiltered; the client resumes.
+        tracing::error!(error = %e, "gateway block check failed");
+        Closing(1011, "server error")
+    })?;
+    match scrubbed.and_then(|b| String::from_utf8(b).ok()) {
+        Some(t) => send_text(sink, &t).await,
+        None => send_text(sink, text).await,
+    }
 }
 
 async fn send_text(sink: &mut Sink, text: &str) -> Result<(), Closing> {

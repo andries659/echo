@@ -15,14 +15,17 @@ export function Dialog({
   onClose,
   children,
   width = 460,
+  centered = false,
 }: {
   title: string;
   description?: ReactNode;
   onClose: () => void;
   children: ReactNode;
   width?: number;
+  /** Stay in the middle of the screen on phones too, rather than a bottom sheet. */
+  centered?: boolean;
 }) {
-  const narrow = useNarrow();
+  const narrow = useNarrow() && !centered;
   const body = (
     <>
       <div className="flex items-start justify-between gap-3 px-5 pt-5">

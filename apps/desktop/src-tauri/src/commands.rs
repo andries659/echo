@@ -594,6 +594,61 @@ pub async fn message_delete(state: State<'_, DesktopState>, req: MessageRef) -> 
 }
 
 #[tauri::command]
+pub async fn channel_unread(state: State<'_, DesktopState>, req: MessageRef) -> IpcResult<()> {
+    Ok(state.auth.manager().await.unread(req.channel_id, req.message_id).await?)
+}
+
+#[derive(Deserialize)]
+pub struct ReportArgs {
+    channel_id: Snowflake,
+    message_id: Snowflake,
+    reason: String,
+}
+
+#[tauri::command]
+pub async fn message_report(state: State<'_, DesktopState>, req: ReportArgs) -> IpcResult<()> {
+    let manager = state.auth.manager().await;
+    Ok(manager.report_message(req.channel_id, req.message_id, req.reason).await?)
+}
+
+#[derive(Deserialize)]
+pub struct ReportsArgs {
+    guild_id: Snowflake,
+}
+
+#[tauri::command]
+pub async fn reports_list(
+    state: State<'_, DesktopState>,
+    req: ReportsArgs,
+) -> IpcResult<Vec<echo_shared::api::MessageReport>> {
+    Ok(state.auth.manager().await.reports(req.guild_id).await?)
+}
+
+#[derive(Deserialize)]
+pub struct DismissArgs {
+    guild_id: Snowflake,
+    message_id: Snowflake,
+}
+
+#[tauri::command]
+pub async fn report_dismiss(state: State<'_, DesktopState>, req: DismissArgs) -> IpcResult<()> {
+    Ok(state.auth.manager().await.dismiss_report(req.guild_id, req.message_id).await?)
+}
+
+#[derive(Deserialize)]
+pub struct PostArgs {
+    channel_id: Snowflake,
+    message_id: Snowflake,
+    patch: echo_shared::api::UpdatePostRequest,
+}
+
+#[tauri::command]
+pub async fn post_update(state: State<'_, DesktopState>, req: PostArgs) -> IpcResult<()> {
+    let manager = state.auth.manager().await;
+    Ok(manager.update_post(req.channel_id, req.message_id, &req.patch).await?)
+}
+
+#[tauri::command]
 pub async fn channel_ack(state: State<'_, DesktopState>, req: MessageRef) -> IpcResult<()> {
     Ok(state
         .auth

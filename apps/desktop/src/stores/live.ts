@@ -148,6 +148,8 @@ interface LiveStore {
   edit: (channelId: string, messageId: string, content: string) => Promise<void>;
   remove: (channelId: string, messageId: string) => Promise<void>;
   markRead: (channelId: string) => void;
+  /** Leave this message and those after it unread until you come back to the channel. */
+  markUnread: (channelId: string, messageId: string) => Promise<void>;
   typed: (channelId: string) => void;
 }
 
@@ -329,7 +331,11 @@ function withReaction(items: ChatItem[], id: string, emoji: string, mine: boolea
   });
 }
 
-function newNonce(): string {
+/** Channels marked unread that are still on screen. */
+const heldUnread = new Set<string>();
+export const releaseUnread = (channelId: string) => heldUnread.delete(channelId);
+
+export function newNonce(): string {
   const b = new Uint8Array(12);
   crypto.getRandomValues(b);
   return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
@@ -593,6 +599,15 @@ export const useLive = create<LiveStore>((set, get) => {
           return { dms, channels, view: viewing ? { kind: "friends" as const } : s.view };
         });
         break;
+      case "channel_unread":
+        set((s) => {
+          const before = (BigInt(e.d.message_id) - 1n).toString();
+          const dm = s.dms[e.d.channel_id];
+          if (dm) return { dms: { ...s.dms, [e.d.channel_id]: { ...dm, last_read_id: before } } };
+          return { guilds: patchGuildChannel(s.guilds, e.d.channel_id, () => ({ last_read_id: before })) };
+        });
+        break;
+
       case "channel_ack":
         set((s) => {
           const dm = s.dms[e.d.channel_id];
@@ -1054,7 +1069,19 @@ export const useLive = create<LiveStore>((set, get) => {
       apply({ t: "message_delete", d: { id: messageId, channel_id: channelId } });
     },
 
+    markUnread: async (channelId, messageId) => {
+      heldUnread.add(channelId);
+      try {
+        await api.markUnread(channelId, messageId);
+      } catch (e) {
+        heldUnread.delete(channelId);
+        throw e;
+      }
+    },
+
     markRead: (channelId) => {
+      // Still looking at a channel you just marked unread.
+      if (heldUnread.has(channelId)) return;
       const s = get();
       const dm: { last_message_id: string | null; last_read_id: string | null } | undefined =
         s.dms[channelId] ?? findGuildChannel(s.guilds, channelId)?.channel;

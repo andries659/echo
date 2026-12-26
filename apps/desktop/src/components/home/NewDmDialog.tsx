@@ -5,6 +5,7 @@ import { api, IpcError } from "../../lib/ipc";
 import { toast } from "../../stores/toast";
 import { PresenceAvatar } from "../presence/StatusIcon";
 import { UserTagChip } from "../guild/RoleIcon";
+import { useBackHandler } from "../../lib/androidBack";
 
 /** Pick one friend to message, or several to start a group. */
 export function NewDmDialog({ onClose }: { onClose: () => void }) {
@@ -14,6 +15,7 @@ export function NewDmDialog({ onClose }: { onClose: () => void }) {
   const [picked, setPicked] = useState<string[]>([]);
   const input = useRef<HTMLInputElement>(null);
 
+  useBackHandler(true, onClose);
   useEffect(() => {
     input.current?.focus();
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();

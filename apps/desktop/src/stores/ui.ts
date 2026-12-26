@@ -2,7 +2,10 @@ import { create } from "zustand";
 
 export type SettingsSection =
   | "account"
+  | "profile"
   | "privacy"
+  | "devices"
+  | "saved"
   | "notifications"
   | "voice"
   | "linked"
@@ -18,6 +21,10 @@ interface UiStore {
   mobilePane: MobilePane;
   /** A forum post is open beside its list, where the side panel would be. */
   postOpen: boolean;
+  /** The open forum post, listed under its forum in the sidebar. */
+  openPostRow: { channelId: string; title: string } | null;
+  /** A post whose text should open for editing. */
+  editPost: string | null;
   setMobilePane: (p: MobilePane) => void;
   settingsOpen: boolean;
   settingsSection: SettingsSection;
@@ -29,6 +36,8 @@ export const useUi = create<UiStore>((set) => ({
   overlays: 0,
   mobilePane: "list",
   postOpen: false,
+  openPostRow: null,
+  editPost: null,
   setMobilePane: (mobilePane) => set({ mobilePane }),
   settingsOpen: false,
   settingsSection: "account",

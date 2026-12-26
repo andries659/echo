@@ -167,6 +167,14 @@ body {
   user-select: text;
 }
 
+/* On touch, holding a message opens its actions, so it must not select text instead. */
+.msg-hold,
+.msg-hold .selectable {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
 /* In the base layer so utilities (e.g. focus-visible:outline-none on an
    input inside a ringed field) can override it. */
 @layer base {

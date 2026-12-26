@@ -1,9 +1,10 @@
 import clsx from "clsx";
-import { Bell, BellOff, MessagesSquare, Plus, Search, Users } from "lucide-react";
+import { BellOff, MessagesSquare, Plus, Search, Users } from "lucide-react";
 import { useMemo, useState } from "react";
 import { dmBadge, idCmp, relationshipsOf, useLive } from "../../stores/live";
 import { findOverride, isMuted } from "../../lib/notifications";
-import { NotificationDialog } from "../notifications/NotificationDialog";
+import { notifyItems } from "../../lib/notifyMenu";
+import { ContextMenu } from "../ui/ContextMenu";
 import { PingBadge } from "../notifications/PingBadge";
 import { useNarrow, usePaneVisible } from "../../lib/media";
 import { usePrefs } from "../../stores/prefs";
@@ -64,7 +65,7 @@ function HomeNav() {
   const { openFriends, openChannel } = useLive.getState();
   const [filter, setFilter] = useState("");
   const [picking, setPicking] = useState(false);
-  const [notifyFor, setNotifyFor] = useState<string | null>(null);
+  const [groupMenu, setGroupMenu] = useState<{ id: string; at: { x: number; y: number } } | null>(null);
   const [dmMenu, setDmMenu] = useState<{ id: string; at: { x: number; y: number } } | null>(null);
   const notif = useLive((s) => s.notif);
   const paneVisible = usePaneVisible();
@@ -153,9 +154,8 @@ function HomeNav() {
             return (
               <li key={d.id} className="group relative" onContextMenu={(e) => {
                   if (!d.group) return setDmMenu({ id: d.id, at: contextMenuAt(e) });
-                  // A group's options live in its own dialog.
+                  setGroupMenu({ id: d.id, at: contextMenuAt(e) });
                   e.preventDefault();
-                  setManaging(d.id);
                 }}>
                 {unread && (
                   <span
@@ -200,14 +200,6 @@ function HomeNav() {
                   {silenced && <BellOff aria-label="Muted" className="size-3.5 shrink-0 text-faint" />}
                   <PingBadge count={pings} />
                 </button>
-                <button
-                  type="button"
-                  aria-label={`Notification settings for ${dmName(d)}`}
-                  onClick={() => setNotifyFor(d.id)}
-                  className="absolute top-1/2 right-1.5 grid size-6 -translate-y-1/2 place-items-center rounded bg-panel/80 text-faint opacity-0 group-hover:opacity-100 hover:text-fg focus-visible:opacity-100"
-                >
-                  <Bell className="size-3.5" />
-                </button>
               </li>
             );
           })}
@@ -221,14 +213,17 @@ function HomeNav() {
       {dmMenu && dms[dmMenu.id] && (
         <DmContextMenu key={dmMenu.id} dm={dms[dmMenu.id]} at={dmMenu.at} onDone={() => setDmMenu(null)} />
       )}
-      {notifyFor && dms[notifyFor] && (
-        <NotificationDialog
-          scope="channel"
-          id={notifyFor}
-          title={dmName(dms[notifyFor])}
-          inherits="All messages"
-          dm
-          onClose={() => setNotifyFor(null)}
+      {groupMenu && dms[groupMenu.id]?.group && (
+        <ContextMenu
+          key={groupMenu.id}
+          at={groupMenu.at}
+          label={dmName(dms[groupMenu.id])}
+          onClose={() => setGroupMenu(null)}
+          items={[
+            { kind: "item", label: "Group options", onSelect: () => setManaging(groupMenu.id) },
+            { kind: "separator" },
+            ...notifyItems({ scope: "channel", id: groupMenu.id, noun: "group", dm: true }),
+          ]}
         />
       )}
     </>

@@ -86,21 +86,11 @@ pub async fn have_mutual_friend(db: &Db, a: i64, b: i64) -> Result<bool, sqlx::E
     Ok(r.is_some())
 }
 
-/// Send a request from `from` to `to`. With `deliver = false` only the
-/// sender's side is written: used when `to` has blocked `from`, so the
-/// sender can't tell they're blocked.
-pub async fn request(
-    db: &Db,
-    from: i64,
-    to: i64,
-    deliver: bool,
-    now: i64,
-) -> Result<(), sqlx::Error> {
+/// Send a request from `from` to `to`.
+pub async fn request(db: &Db, from: i64, to: i64, now: i64) -> Result<(), sqlx::Error> {
     let mut tx = db.pool.begin().await?;
     insert(&mut tx, from, to, OUTGOING, now).await?;
-    if deliver {
-        insert(&mut tx, to, from, INCOMING, now).await?;
-    }
+    insert(&mut tx, to, from, INCOMING, now).await?;
     tx.commit().await
 }
 
@@ -195,6 +185,16 @@ pub async fn block(
     Ok(theirs
         .filter(|k| *k != BLOCKED)
         .and_then(RelationshipKind::from_db))
+}
+
+/// Everyone who has blocked `user`.
+pub async fn blockers_of(db: &Db, user: i64) -> Result<Vec<i64>, sqlx::Error> {
+    let rows = sqlx::query("SELECT user_id FROM relationships WHERE kind = $1 AND target_id = $2")
+        .bind(BLOCKED)
+        .bind(user)
+        .fetch_all(&db.pool)
+        .await?;
+    rows.iter().map(|r| r.try_get("user_id")).collect()
 }
 
 /// Either side has blocked the other.

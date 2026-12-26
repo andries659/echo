@@ -11,6 +11,7 @@ pub mod embeds;
 pub mod expressions;
 pub mod guilds;
 pub mod messages;
+pub mod posts;
 pub mod notifications;
 pub mod relationships;
 pub mod resets;

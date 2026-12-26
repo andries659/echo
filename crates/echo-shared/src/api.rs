@@ -647,6 +647,12 @@ pub struct ForumSettings {
 pub struct ForumTag {
     pub id: u32,
     pub name: String,
+    /// A Unicode emoji, or a community one as `<:name:id>`.
+    #[serde(default)]
+    pub emoji: Option<String>,
+    /// Only people with Manage Messages may put it on a post.
+    #[serde(default)]
+    pub moderated: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -690,6 +696,9 @@ impl ForumSettings {
             if t.name.is_empty() || t.name.chars().count() > 20 || !ids.insert(t.id) {
                 return Err("Each tag needs a name of up to 20 characters.");
             }
+            if t.emoji.as_ref().is_some_and(|e| e.chars().count() > 64) {
+                return Err("Pick a single emoji for a tag.");
+            }
         }
         if self.require_tag && self.tags.is_empty() {
             return Err("Add a tag before requiring one.");
@@ -697,7 +706,11 @@ impl ForumSettings {
         if self.post_slowmode > 21_600 || self.message_slowmode > 21_600 {
             return Err("Slowmode can be at most 6 hours.");
         }
-        if self.default_reaction.as_ref().is_some_and(|r| r.chars().count() > 16) {
+        // A community emoji is a longer token, `<:name:id>`.
+        if self.default_reaction.as_ref().is_some_and(|r| {
+            let custom = (r.starts_with("<:") || r.starts_with("<a:")) && r.ends_with('>');
+            r.chars().count() > if custom { 64 } else { 16 }
+        }) {
             return Err("Pick a single emoji for the default reaction.");
         }
         self.default_reaction = self.default_reaction.filter(|r| !r.trim().is_empty());
@@ -900,6 +913,29 @@ pub struct GuildChannel {
     /// Tags on forum posts, by message id.
     #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     pub post_tags: std::collections::HashMap<String, Vec<u32>>,
+    /// Closed, locked and pinned forum posts, by message id.
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub post_states: std::collections::HashMap<String, PostState>,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PostState {
+    pub closed: bool,
+    pub locked: bool,
+    pub pinned: bool,
+}
+
+/// `PATCH /channels/{id}/posts/{message}`. Absent fields stay as they are.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdatePostRequest {
+    #[serde(default)]
+    pub closed: Option<bool>,
+    #[serde(default)]
+    pub locked: Option<bool>,
+    #[serde(default)]
+    pub pinned: Option<bool>,
+    #[serde(default)]
+    pub tags: Option<Vec<u32>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1552,11 +1588,31 @@ mod forum_tests {
 
     #[test]
     fn forum_settings_are_checked() {
-        let tag = |id, name: &str| ForumTag { id, name: name.into() };
+        let tag = |id, name: &str| ForumTag { id, name: name.into(), emoji: None, moderated: false };
         let ok = ForumSettings { tags: vec![tag(1, " TOHO ")], require_tag: true, ..Default::default() };
         assert_eq!(ok.checked().unwrap().tags[0].name, "TOHO");
         assert!(ForumSettings { require_tag: true, ..Default::default() }.checked().is_err());
         assert!(ForumSettings { tags: vec![tag(1, "a"), tag(1, "b")], ..Default::default() }.checked().is_err());
         assert!(ForumSettings { post_slowmode: 21_601, ..Default::default() }.checked().is_err());
     }
+}
+
+/// `POST /channels/{id}/messages/{message}/report`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReportRequest {
+    pub reason: String,
+}
+
+/// One report, as a moderator sees it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MessageReport {
+    pub message_id: Snowflake,
+    pub channel_id: Snowflake,
+    pub reporter_id: Snowflake,
+    pub reporter: String,
+    /// `None` once the author's account is gone.
+    pub author: Option<String>,
+    pub content: String,
+    pub reason: String,
+    pub created_at: i64,
 }

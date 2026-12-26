@@ -43,7 +43,7 @@ import type {
   Prefs,
   SelfUser,
   SessionInfo,
-  UpdateProfileRequest,
+  UpdateProfileRequest, MessageReport, PostState
 } from "./types";
 
 export class IpcError extends Error {
@@ -208,6 +208,12 @@ export const api = {
     call<Message>("message_edit", { req: { channel_id, message_id, content } }),
   deleteMessage: (channel_id: string, message_id: string) =>
     call<void>("message_delete", { req: { channel_id, message_id } }),
+  markUnread: (channel_id: string, message_id: string) => call<void>("channel_unread", { req: { channel_id, message_id } }),
+  reportMessage: (channel_id: string, message_id: string, reason: string) => call<void>("message_report", { req: { channel_id, message_id, reason } }),
+  reports: (guild_id: string) => call<MessageReport[]>("reports_list", { req: { guild_id } }),
+  dismissReport: (guild_id: string, message_id: string) => call<void>("report_dismiss", { req: { guild_id, message_id } }),
+  updatePost: (channel_id: string, message_id: string, patch: Partial<PostState> & { tags?: number[] }) =>
+    call<void>("post_update", { req: { channel_id, message_id, patch } }),
   ack: (channel_id: string, message_id: string) => call<void>("channel_ack", { req: { channel_id, message_id } }),
   typing: (channel_id: string) => call<void>("channel_typing", { req: { channel_id } }),
 

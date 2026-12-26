@@ -1,26 +1,32 @@
 import clsx from "clsx";
-import { ArrowLeft, Bell, Globe, Link2, LogOut, Mic, Palette, ShieldCheck, UserRound, X } from "lucide-react";
+import { ArrowLeft, Bell, Bookmark, Globe, Laptop, Link2, LogOut, MessageCircle, Mic, Palette, Pencil, UserRound, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../lib/ipc";
 import { useNarrow } from "../../lib/media";
 import { useBackHandler } from "../../lib/androidBack";
 import { toast } from "../../stores/toast";
+import { displayName, useMe } from "../../stores/auth";
+import { Avatar } from "../ui/Avatar";
 import { type SettingsSection, useUi } from "../../stores/ui";
-import { AccountSettings } from "../account/AccountSettings";
+import { AccountSettings, ProfileSettings } from "../account/AccountSettings";
+import { MessagingSettings } from "../account/PrivacyControls";
 import { SessionsSettings } from "../account/SessionsSettings";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { ConnectionSettings } from "./ConnectionSettings";
 import { LinkedSettings } from "./LinkedSettings";
 import { VoiceSettings } from "./VoiceSettings";
 import { NotificationSettings } from "./NotificationSettings";
+import { SavedSettings } from "./SavedSettings";
 
 const NAV: { group: string; items: { id: SettingsSection; label: string; icon: LucideIcon }[] }[] = [
   {
     group: "Account",
     items: [
       { id: "account", label: "My account", icon: UserRound },
-      { id: "privacy", label: "Privacy & safety", icon: ShieldCheck },
+      { id: "privacy", label: "Messaging permissions", icon: MessageCircle },
+      { id: "devices", label: "Devices", icon: Laptop },
+      { id: "saved", label: "Bookmarks & reminders", icon: Bookmark },
       { id: "notifications", label: "Notifications", icon: Bell },
       { id: "voice", label: "Voice & video", icon: Mic },
       { id: "linked", label: "Linked accounts", icon: Link2 },
@@ -106,6 +112,12 @@ export function SettingsModal() {
                 </button>
               </div>
             )}
+            <ProfileHeader
+              onEdit={() => {
+                openSettings("profile");
+                setShowSection(true);
+              }}
+            />
             {NAV.map((g) => (
               <div key={g.group}>
                 <h3 className="mb-1.5 px-2.5 text-xs font-semibold text-faint">{g.group}</h3>
@@ -177,7 +189,13 @@ function Section({ id }: { id: SettingsSection }) {
       return <ConnectionSettings />;
     case "account":
       return <AccountSettings />;
+    case "profile":
+      return <ProfileSettings />;
     case "privacy":
+      return <MessagingSettings />;
+    case "saved":
+      return <SavedSettings />;
+    case "devices":
       return <SessionsSettings />;
     case "notifications":
       return <NotificationSettings />;
@@ -186,6 +204,23 @@ function Section({ id }: { id: SettingsSection }) {
     case "linked":
       return <LinkedSettings />;
   }
+}
+
+/** Who you're signed in as, at the top of the list; opens the profile page. */
+function ProfileHeader({ onEdit }: { onEdit: () => void }) {
+  const me = useMe();
+  if (!me) return null;
+  return (
+    <button type="button" onClick={onEdit} className="flex items-center gap-3 rounded-md px-2.5 py-1.5 text-left hover:bg-hover/60">
+      <Avatar user={me} size={40} />
+      <span className="min-w-0 leading-tight">
+        <span className="block truncate font-semibold">{displayName(me)}</span>
+        <span className="flex items-center gap-1 text-sm text-muted">
+          Edit profile <Pencil className="size-3" />
+        </span>
+      </span>
+    </button>
+  );
 }
 
 function SignOutButton() {

@@ -1,10 +1,11 @@
 import clsx from "clsx";
 import { Check, ChevronRight } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useNarrow } from "../../lib/media";
 import { Sheet } from "./Sheet";
+import { useBackHandler } from "../../lib/androidBack";
 
 export type MenuItem =
   | { kind: "separator" }
@@ -39,16 +40,19 @@ export function ContextMenu({
   label,
   items,
   onClose,
+  header,
 }: {
   at: { x: number; y: number };
   /** Names the menu for screen readers. */
   label: string;
   items: MenuItem[];
+  /** Shown above the choices on wide screens. */
+  header?: ReactNode;
   onClose: () => void;
 }) {
   const narrow = useNarrow();
   if (narrow) return <SheetMenu label={label} items={items} onClose={onClose} />;
-  return <PointerMenu at={at} label={label} items={items} onClose={onClose} />;
+  return <PointerMenu at={at} label={label} items={items} onClose={onClose} header={header} />;
 }
 
 /* ───────────────────────────── wide screens ───────────────────────────── */
@@ -61,12 +65,15 @@ function PointerMenu({
   label,
   items,
   onClose,
+  header,
 }: {
   at: { x: number; y: number };
   label: string;
   items: MenuItem[];
   onClose: () => void;
+  header?: ReactNode;
 }) {
+  useBackHandler(true, onClose);
   useEffect(() => {
     // Any press outside every open panel closes the whole menu.
     const onDown = (e: MouseEvent) => {
@@ -84,7 +91,7 @@ function PointerMenu({
     };
   }, [onClose]);
 
-  return <Panel items={items} label={label} place={{ kind: "pointer", at }} onClose={onClose} onBack={onClose} root />;
+  return <Panel items={items} label={label} place={{ kind: "pointer", at }} onClose={onClose} onBack={onClose} header={header} root />;
 }
 
 type Place = { kind: "pointer"; at: { x: number; y: number } } | { kind: "side"; rect: DOMRect };
@@ -97,7 +104,9 @@ function Panel({
   onBack,
   root,
   focusFirst,
+  header,
 }: {
+  header?: ReactNode;
   items: MenuItem[];
   label: string;
   place: Place;
@@ -256,6 +265,7 @@ function Panel({
           style={{ width: MENU_W, ...(pos ?? { left: -9999, top: -9999 }) }}
           className="pop-in fixed z-50 max-h-[calc(100vh-1rem)] overflow-y-auto rounded-lg outline-none bg-raised p-1.5 shadow-2xl shadow-black/50 ring-1 ring-line"
         >
+          {header}
           {items.map((it, i) => {
             if (it.kind === "separator") {
               return <div key={i} role="separator" className="mx-1 my-1.5 h-px bg-line" />;

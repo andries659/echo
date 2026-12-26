@@ -915,6 +915,64 @@ async fn forum_settings_apply_to_posts() {
 }
 
 #[tokio::test]
+async fn moderator_only_tags_are_dropped_for_members() {
+    let (_d, p) = tmp();
+    let s = start(&p).await;
+    let a = s.user("alice").await;
+    let b = s.user("bob").await;
+    let g = s.guild(&a, "Tag Club").await;
+    s.join(&a, g.id, &b).await;
+    let made: Guild = s.post(&a, &format!("/guilds/{}/channels", g.id), json!({"name": "help", "kind": "forum"})).await.json();
+    let ch = made.channels.iter().find(|c| c.kind == ChannelKind::Forum).unwrap().id;
+    let settings = json!({"forum": {"require_tag": true,
+        "tags": [{"id": 1, "name": "Staff", "emoji": "⭐", "moderated": true}]}});
+    assert_eq!(s.patch(&a, &format!("/channels/{ch}"), settings).await.status, StatusCode::OK);
+
+    let path = format!("/channels/{ch}/messages");
+    // A member has no tag they may apply, so none is required of them.
+    let theirs: Message = s.post(&b, &path, json!({"content": "mine", "tags": [1]})).await.json();
+    let owners: Message = s.post(&a, &path, json!({"content": "official", "tags": [1]})).await.json();
+    let seen: Guild = s.fetch_guild(&a, g.id).await.json();
+    let c = seen.channels.iter().find(|c| c.id == ch).unwrap();
+    assert!(!c.post_tags.contains_key(&theirs.id.to_string()));
+    assert_eq!(c.post_tags[&owners.id.to_string()], vec![1]);
+    assert_eq!(c.forum.as_ref().unwrap().tags[0].emoji.as_deref(), Some("⭐"));
+}
+
+#[tokio::test]
+async fn posts_can_be_locked_closed_and_retagged() {
+    let (_d, p) = tmp();
+    let s = start(&p).await;
+    let a = s.user("alice").await;
+    let b = s.user("bob").await;
+    let g = s.guild(&a, "Post Club").await;
+    s.join(&a, g.id, &b).await;
+    let made: Guild = s.post(&a, &format!("/guilds/{}/channels", g.id), json!({"name": "help", "kind": "forum"})).await.json();
+    let ch = made.channels.iter().find(|c| c.kind == ChannelKind::Forum).unwrap().id;
+    let settings = json!({"forum": {"tags": [{"id": 1, "name": "Bug"}, {"id": 2, "name": "Staff", "moderated": true}]}});
+    assert_eq!(s.patch(&a, &format!("/channels/{ch}"), settings).await.status, StatusCode::OK);
+    let path = format!("/channels/{ch}/messages");
+    let post: Message = s.post(&b, &path, json!({"content": "help"})).await.json();
+    let one = format!("/channels/{ch}/posts/{}", post.id);
+
+    // The author may retag and close, but not lock or use moderator tags.
+    assert_eq!(s.patch(&b, &one, json!({"tags": [1, 2], "closed": true})).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(s.patch(&b, &one, json!({"locked": true})).await.status, StatusCode::FORBIDDEN);
+    let channel = |g: Guild| g.channels.into_iter().find(|c| c.id == ch).unwrap();
+    let c = channel(s.fetch_guild(&a, g.id).await.json());
+    assert_eq!(c.post_tags[&post.id.to_string()], vec![1]);
+    assert!(c.post_states[&post.id.to_string()].closed);
+
+    // A comment reopens it; a lock then stops members.
+    let comment = json!({"content": "me too", "reply_to": post.id});
+    assert_eq!(s.post(&b, &path, comment.clone()).await.status, StatusCode::OK);
+    assert!(!channel(s.fetch_guild(&a, g.id).await.json()).post_states[&post.id.to_string()].closed);
+    assert_eq!(s.patch(&a, &one, json!({"locked": true})).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(s.post(&b, &path, comment.clone()).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(s.post(&a, &path, comment).await.status, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn group_dms() {
     let (_d, p) = tmp();
     let s = start(&p).await;
@@ -1002,4 +1060,32 @@ async fn announcement_and_rules_channels_are_owner_only_unless_overridden() {
     let r = s.overwrite(&a, news.id, "member", b.id, Permissions::NONE, Permissions::SEND_MESSAGES).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     forbidden(&s.send(&b, news.id, "denied again").await, "missing_permissions");
+}
+
+#[tokio::test]
+async fn reports_reach_moderators_only() {
+    let (_d, p) = tmp();
+    let s = start(&p).await;
+    let owner = s.user("owner").await;
+    let member = s.user("member").await;
+    let g = s.guild(&owner, "Club").await;
+    s.join(&owner, g.id, &member).await;
+    let ch = general(&g);
+    let id = s.send(&owner, ch, "rude words").await.json::<Message>().id;
+
+    let path = format!("/channels/{ch}/messages/{id}/report");
+    let r = s.post(&member, &path, json!({"reason": "  "})).await;
+    assert_ne!(r.status, StatusCode::NO_CONTENT);
+    let r = s.post(&member, &path, json!({"reason": "rude"})).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+
+    let list = format!("/guilds/{}/reports", g.id);
+    assert!(s.get(&member, &list).await.json::<Vec<echo_shared::api::MessageReport>>().is_empty());
+    let seen = s.get(&owner, &list).await.json::<Vec<echo_shared::api::MessageReport>>();
+    assert_eq!((seen.len(), seen[0].reason.as_str()), (1, "rude"));
+
+    let one = format!("/guilds/{}/reports/{id}", g.id);
+    not_found(&s.delete(&member, &one).await);
+    assert_eq!(s.delete(&owner, &one).await.status, StatusCode::NO_CONTENT);
+    assert!(s.get(&owner, &list).await.json::<Vec<echo_shared::api::MessageReport>>().is_empty());
 }

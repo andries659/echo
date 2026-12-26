@@ -1,7 +1,11 @@
 import { Dropdown } from "../ui/Dropdown";
-import { X } from "lucide-react";
+import { Lock, Plus, Smile, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import type { ForumSettings } from "../../lib/types";
+import type { ForumSettings, ForumTag } from "../../lib/types";
+import { TagLabel } from "../chat/TagLabel";
+import { TagDialog } from "./TagDialog";
+import { EmojiPicker } from "../chat/EmojiPicker";
+import { ReactionEmoji } from "../chat/ReactionEmoji";
 
 const WAITS: [number, string][] = [
   [0, "Off"], [5, "5 seconds"], [10, "10 seconds"], [30, "30 seconds"], [60, "1 minute"],
@@ -16,6 +20,38 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
       <span className="text-[0.8125rem] font-semibold text-muted">{label}</span>
       {children}
     </label>
+  );
+}
+
+function ReactionField({ value, onChange }: { value: string | null; onChange: (v: string | null) => void }) {
+  const [open, setOpen] = useState(false);
+  const [button, setButton] = useState<HTMLButtonElement | null>(null);
+  return (
+    <div>
+      <span className="text-[0.8125rem] font-semibold text-muted">Default reaction</span>
+      <div className="mt-1.5 flex items-center gap-2">
+        <button ref={setButton} type="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={`${box} !mt-0 flex items-center gap-2 text-left`}>
+          {value ? <ReactionEmoji value={value} /> : <Smile className="size-5 text-faint" />}
+          <span className="text-muted">{value ? "Change emoji" : "Choose an emoji"}</span>
+        </button>
+        {value && (
+          <button type="button" aria-label="Remove default reaction" onClick={() => onChange(null)} className="grid size-9 shrink-0 place-items-center rounded-lg text-muted hover:bg-hover hover:text-fg">
+            <X className="size-4" />
+          </button>
+        )}
+      </div>
+      {open && (
+        <EmojiPicker
+          anchor={button}
+          custom
+          onPick={(emoji) => {
+            onChange(emoji);
+            setOpen(false);
+          }}
+          onClose={() => setOpen(false)}
+        />
+      )}
+    </div>
   );
 }
 
@@ -39,15 +75,20 @@ function Pick<T extends string | number>({ label, value, options, onChange }: {
 
 /** The settings only a forum channel has. Saved with the rest of the channel. */
 export function ForumOptions({ value, onChange }: { value: ForumSettings; onChange: (v: ForumSettings) => void }) {
-  const [tag, setTag] = useState("");
+  // The tag being edited, "new" for one being made.
+  const [editing, setEditing] = useState<ForumTag | "new" | null>(null);
   const set = (patch: Partial<ForumSettings>) => onChange({ ...value, ...patch });
-  const addTag = () => {
-    const name = tag.trim();
-    if (!name || value.tags.length >= 20) return;
-    // Not reused after a delete, so old posts don't pick up a new tag.
-    const id = Math.floor(Math.random() * 0xffffffff);
-    set({ tags: [...value.tags, { id, name }] });
-    setTag("");
+  const saveTag = (t: Omit<ForumTag, "id">) => {
+    if (editing === "new") {
+      // Not reused after a delete, so old posts don't pick up a new tag.
+      set({ tags: [...value.tags, { ...t, id: Math.floor(Math.random() * 0xffffffff) }] });
+    } else if (editing) set({ tags: value.tags.map((x) => (x.id === editing.id ? { ...x, ...t } : x)) });
+    setEditing(null);
+  };
+  const deleteTag = (id: number) => {
+    const tags = value.tags.filter((x) => x.id !== id);
+    set({ tags, require_tag: value.require_tag && tags.length > 0 });
+    setEditing(null);
   };
 
   return (
@@ -67,41 +108,28 @@ export function ForumOptions({ value, onChange }: { value: ForumSettings; onChan
         <span className="text-[0.8125rem] font-semibold text-muted">Tags</span>
         <div className="mt-1.5 flex flex-wrap gap-2">
           {value.tags.map((t) => (
-            <span key={t.id} className="flex items-center gap-1 rounded-full bg-hover px-3 py-1 text-xs font-medium">
-              {t.name}
-              <button
-                type="button"
-                aria-label={`Remove ${t.name}`}
-                onClick={() => {
-                  const tags = value.tags.filter((x) => x.id !== t.id);
-                  set({ tags, require_tag: value.require_tag && tags.length > 0 });
-                }}
-              >
-                <X className="size-3" />
-              </button>
-            </span>
+            <button key={t.id} type="button" title="Edit tag" onClick={() => setEditing(t)} className="flex items-center gap-1 rounded-full bg-hover px-3 py-1 text-xs font-medium hover:ring-1 hover:ring-accent">
+              <span>
+                <TagLabel tag={t} />
+              </span>
+              {t.moderated && <Lock aria-label="Moderators only" className="size-3 text-faint" />}
+            </button>
           ))}
-        </div>
-        <div className="flex gap-2">
-          <input
-            value={tag}
-            maxLength={20}
-            aria-label="New tag name"
-            placeholder="New tag, then press Enter"
-            onChange={(e) => setTag(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                addTag();
-              }
-            }}
-            className={box}
-          />
-          <button type="button" onClick={addTag} className="mt-1.5 rounded-lg bg-accent px-3 text-sm font-semibold text-on-accent">
-            Add
-          </button>
+          {value.tags.length < 20 && (
+            <button type="button" onClick={() => setEditing("new")} className="flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold text-accent ring-1 ring-line hover:bg-hover">
+              <Plus className="size-3" /> Create tag
+            </button>
+          )}
         </div>
       </div>
+      {editing && (
+        <TagDialog
+          tag={editing === "new" ? undefined : editing}
+          onSave={saveTag}
+          onDelete={editing === "new" ? undefined : () => deleteTag(editing.id)}
+          onClose={() => setEditing(null)}
+        />
+      )}
 
       <label className="flex items-center gap-2 text-sm">
         <input
@@ -113,15 +141,7 @@ export function ForumOptions({ value, onChange }: { value: ForumSettings; onChan
         Require people to select tags when posting
       </label>
 
-      <Row label="Default reaction (one emoji)">
-        <input
-          value={value.default_reaction ?? ""}
-          maxLength={16}
-          onChange={(e) => set({ default_reaction: e.target.value.trim() || null })}
-          placeholder="👍"
-          className={box}
-        />
-      </Row>
+      <ReactionField value={value.default_reaction ?? null} onChange={(v) => set({ default_reaction: v })} />
 
       <Pick label="Slowmode for posts" value={value.post_slowmode} options={WAITS} onChange={(v) => set({ post_slowmode: v })} />
       <Pick label="Slowmode for messages" value={value.message_slowmode} options={WAITS} onChange={(v) => set({ message_slowmode: v })} />

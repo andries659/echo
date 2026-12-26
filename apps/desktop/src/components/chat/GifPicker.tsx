@@ -6,6 +6,7 @@ import { api, gifSrc, IpcError } from "../../lib/ipc";
 import { useCoarse } from "../../lib/media";
 import type { Attachment, Gif } from "../../lib/types";
 import { toast } from "../../stores/toast";
+import { useBackHandler } from "../../lib/androidBack";
 
 const W = 400;
 const H = 440;
@@ -62,6 +63,7 @@ export function GifPicker({
     };
   }, [anchor, coarse]);
 
+  useBackHandler(true, onClose);
   useEffect(() => {
     const down = (e: PointerEvent) => {
       const t = e.target as Node;

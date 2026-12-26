@@ -6,7 +6,9 @@ import { Dialog } from "../ui/Dialog";
 import { Button, FormError } from "../ui/Field";
 import { MessageText } from "./MessageText";
 
-export function RulesCard({ kind, data, guildId, emojis }: { kind: CardKind; data: Rules; guildId?: string; emojis?: GuildEmoji[] }) {
+const updatedFmt = new Intl.DateTimeFormat("en-US", { dateStyle: "long" });
+
+export function RulesCard({ kind, data, guildId, emojis, updatedAt }: { kind: CardKind; data: Rules; guildId?: string; emojis?: GuildEmoji[]; updatedAt?: number | null }) {
   const text = (t: string) => <MessageText text={t} guildId={guildId} emojis={emojis} />;
   const Icon = kind === "faq" ? CircleHelp : ScrollText;
   return (
@@ -14,6 +16,11 @@ export function RulesCard({ kind, data, guildId, emojis }: { kind: CardKind; dat
       <div className="flex items-center gap-3 border-b border-line bg-accent-soft px-4 py-3">
         <Icon className="size-5 shrink-0 text-accent" />
         <h3 className="min-w-0 font-display text-lg font-semibold">{text(data.title)}</h3>
+        {updatedAt && (
+          <time dateTime={new Date(updatedAt).toISOString()} title={new Date(updatedAt).toLocaleString("en-US")} className="ml-auto shrink-0 text-right text-xs text-muted">
+            Updated on {updatedFmt.format(updatedAt)}
+          </time>
+        )}
       </div>
       <div className="space-y-4 p-4">
         {data.intro && <p className="whitespace-pre-wrap text-muted">{text(data.intro)}</p>}

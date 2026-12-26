@@ -35,6 +35,7 @@ import { useCoarse } from "../../lib/media";
 import type { GuildEmoji, GuildSticker } from "../../lib/types";
 import { useLive } from "../../stores/live";
 import { GuildIcon } from "../guild/GuildIcon";
+import { useBackHandler } from "../../lib/androidBack";
 
 /** The category bar's icon for each group in `GROUPS`. */
 const GROUP_ICONS: Record<number, LucideIcon> = {
@@ -146,6 +147,7 @@ export function EmojiPicker({
     };
   }, [anchor, coarse]);
 
+  useBackHandler(true, onClose);
   useEffect(() => {
     const down = (e: PointerEvent) => {
       const t = e.target as Node;
@@ -465,6 +467,7 @@ export function StickerImage({ url, name, className }: { url: string; name: stri
 
 function SkinPicker({ tone, onChange }: { tone: number; onChange: (t: number) => void }) {
   const [open, setOpen] = useState(false);
+  useBackHandler(open, () => setOpen(false));
   return (
     <div className="relative">
       <button

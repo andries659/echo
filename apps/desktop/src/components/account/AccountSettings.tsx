@@ -1,6 +1,6 @@
 import clsx from "clsx";
-import { Camera, Loader2, Smile, Trash2, X } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { Camera, ChevronRight, Loader2, Smile, Trash2, X } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
 import { api, IpcError, type ProfileImageKind } from "../../lib/ipc";
 import { parseCustom } from "../../lib/emoji";
 import { type FieldErrors, splitError } from "../../lib/formErrors";
@@ -12,6 +12,8 @@ import { Avatar, Banner } from "../ui/Avatar";
 import { EmojiPicker } from "../chat/EmojiPicker";
 import { Button, Field, FormError } from "../ui/Field";
 import { useLive } from "../../stores/live";
+import { useUi } from "../../stores/ui";
+import { Group, Row } from "../settings/parts";
 import { TagBadge } from "../guild/TagBadge";
 import { roleColor } from "../../lib/permissions";
 
@@ -26,18 +28,123 @@ export function AccountSettings() {
   if (!me) return null;
   return (
     <div className="max-w-xl">
-      <h2 className="font-display text-2xl font-semibold tracking-tight">My account</h2>
-      <p className="mt-1 text-sm text-muted">How you appear to others, and how you sign in.</p>
-      {/* Keyed by user so drafts reset if the account changes underneath. */}
-      <Profile
-        key={`${me.id}:${me.username}:${me.display_name}:${me.status_text}:${me.status_emoji}:${me.bio}`}
-        me={me}
-      />
-      <ServerTagPicker me={me} />
-      <Email me={me} />
-      <Password />
-      <DeleteAccount />
+      <h2 className="sr-only">My account</h2>
+      <Group title="Account Info">
+        <Username key={me.username} me={me} />
+        <Email me={me} />
+      </Group>
+      <Group title="Password & Security">
+        <Password />
+        <Devices />
+      </Group>
+      <Group>
+        <DeleteAccount />
+      </Group>
     </div>
+  );
+}
+
+export function ProfileSettings() {
+  const me = useMe();
+  if (!me) return null;
+  return (
+    <div className="max-w-xl">
+      <h2 className="font-display text-2xl font-semibold tracking-tight">Profile</h2>
+      <p className="mt-1 text-sm text-muted">How you appear to others.</p>
+      {/* Keyed by user so drafts reset if the account changes underneath. */}
+      <Profile key={`${me.id}:${me.display_name}:${me.status_text}:${me.status_emoji}:${me.bio}`} me={me} />
+      <ServerTagPicker me={me} />
+    </div>
+  );
+}
+
+function EditButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <Button type="button" tone="ghost" aria-label={label} className="h-9 min-w-20 bg-rail" onClick={onClick}>
+      Edit
+    </Button>
+  );
+}
+
+function Username({ me }: { me: SelfUser }) {
+  const [open, setOpen] = useState(false);
+  const [username, setUsername] = useState(me.username);
+  const [busy, setBusy] = useState(false);
+  const [errs, setErrs] = useState<FieldErrors>({});
+  const [formErr, setFormErr] = useState<string | null>(null);
+
+  const close = () => {
+    setOpen(false);
+    setUsername(me.username);
+    setErrs({});
+    setFormErr(null);
+  };
+
+  const save = async () => {
+    const next = username.trim();
+    if (!next) return setErrs({ username: "Usernames can't be empty." });
+    if (next === me.username) return close();
+    setBusy(true);
+    setErrs({});
+    setFormErr(null);
+    try {
+      await api.updateProfile({ username: next });
+      toast.success("Username changed.");
+      setOpen(false);
+    } catch (e) {
+      const s = splitError(e, ["username"]);
+      setErrs(s.fields);
+      setFormErr(s.form);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Row
+      label="Username"
+      value={!open && <span className="selectable">{me.username}</span>}
+      action={!open && <EditButton label="Edit username" onClick={() => setOpen(true)} />}
+    >
+      {open && (
+        <form
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault();
+            save();
+          }}
+          className="flex flex-col gap-4"
+        >
+          <FormError message={formErr} />
+          <Field label="New username" autoFocus value={username} onChange={(e) => setUsername(e.target.value)} error={errs.username} maxLength={32} />
+          <div className="flex gap-2">
+            <Button type="submit" busy={busy}>
+              {busy ? "Saving…" : "Change username"}
+            </Button>
+            <Button type="button" tone="ghost" onClick={close} disabled={busy}>
+              Cancel
+            </Button>
+          </div>
+        </form>
+      )}
+    </Row>
+  );
+}
+
+/** How many places you're signed in; the list itself is under Devices. */
+function Devices() {
+  const openSettings = useUi((s) => s.openSettings);
+  const [count, setCount] = useState<number | null>(null);
+  useEffect(() => {
+    // The row still works without the number, and the page it opens reports load errors.
+    api.sessions().then((list) => setCount(list.length), () => {});
+  }, []);
+  return (
+    <button type="button" onClick={() => openSettings("devices")} className="flex min-h-12 items-center gap-3 rounded-md text-left hover:bg-hover/40">
+      <span className="flex-1 text-[0.9375rem] font-semibold">Logged-in Devices</span>
+      {count !== null && <span className="text-sm text-muted">{count === 1 ? "1 device" : `${count} devices`}</span>}
+      <ChevronRight className="size-5 text-muted" />
+    </button>
   );
 }
 
@@ -110,7 +217,6 @@ export function ServerTagPicker({ me }: { me: SelfUser }) {
 function Profile({ me }: { me: SelfUser }) {
   const initial = {
     display_name: me.display_name ?? "",
-    username: me.username,
     status_emoji: me.status_emoji ?? "",
     status_text: me.status_text ?? "",
     bio: me.bio ?? "",
@@ -127,7 +233,6 @@ function Profile({ me }: { me: SelfUser }) {
     setDraft((d) => ({ ...d, [k]: e.target.value }));
 
   const save = async () => {
-    if (!draft.username.trim()) return setErrs({ username: "Usernames can't be empty." });
     // Only send what changed; an empty string clears an optional field.
     const req: UpdateProfileRequest = {};
     for (const k of changed) req[k] = draft[k].trim();
@@ -138,7 +243,7 @@ function Profile({ me }: { me: SelfUser }) {
       await api.updateProfile(req);
       toast.success("Profile saved.");
     } catch (e) {
-      const s = splitError(e, ["display_name", "username", "status_emoji", "status_text", "bio"]);
+      const s = splitError(e, ["display_name", "status_emoji", "status_text", "bio"]);
       setErrs(s.fields);
       setFormErr(s.form);
     } finally {
@@ -149,7 +254,6 @@ function Profile({ me }: { me: SelfUser }) {
   const preview: SelfUser = {
     ...me,
     display_name: draft.display_name.trim() || null,
-    username: draft.username.trim() || me.username,
   };
   const bioLen = [...draft.bio.trim()].length;
   const bioLines = draft.bio.trim() ? draft.bio.trim().split("\n").length : 0;
@@ -167,24 +271,15 @@ function Profile({ me }: { me: SelfUser }) {
       >
         <ProfileImages me={me} preview={preview} />
         <FormError message={formErr} />
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field
-            label="Display name"
-            value={draft.display_name}
-            onChange={set("display_name")}
-            error={errs.display_name}
-            placeholder={me.username}
-            maxLength={32}
-            hint="Leave empty to show your username."
-          />
-          <Field
-            label="Username"
-            value={draft.username}
-            onChange={set("username")}
-            error={errs.username}
-            maxLength={32}
-          />
-        </div>
+        <Field
+          label="Display name"
+          value={draft.display_name}
+          onChange={set("display_name")}
+          error={errs.display_name}
+          placeholder={me.username}
+          maxLength={32}
+          hint="Leave empty to show your username."
+        />
         <div className="grid grid-cols-[9rem_1fr] gap-4">
           <div className="min-w-0">
             <span className="text-[0.8125rem] font-semibold text-muted">Status emoji</span>
@@ -466,6 +561,7 @@ function ImageButton({
 
 function Email({ me }: { me: SelfUser }) {
   const [open, setOpen] = useState(false);
+  const [shown, setShown] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -502,15 +598,21 @@ function Email({ me }: { me: SelfUser }) {
   };
 
   return (
-    <Block title="Email" desc="Used to sign in and to reset your password. Only you can see it.">
-      {!open ? (
-        <div className="flex items-center justify-between gap-4">
-          <p className="selectable truncate text-[0.9375rem]">{me.email}</p>
-          <Button tone="ghost" onClick={() => setOpen(true)}>
-            Change email
-          </Button>
-        </div>
-      ) : (
+    <Row
+      label="Email"
+      value={
+        !open && (
+          <>
+            <span className="selectable">{shown ? me.email : me.email.replace(/^[^@]*/, "********")}</span>{" "}
+            <button type="button" onClick={() => setShown((v) => !v)} className="font-medium text-accent">
+              {shown ? "Hide" : "Reveal"}
+            </button>
+          </>
+        )
+      }
+      action={!open && <EditButton label="Edit email" onClick={() => setOpen(true)} />}
+    >
+      {open && (
         <form
           noValidate
           onSubmit={(e) => {
@@ -546,7 +648,7 @@ function Email({ me }: { me: SelfUser }) {
           </div>
         </form>
       )}
-    </Block>
+    </Row>
   );
 }
 
@@ -590,12 +692,12 @@ function Password() {
   };
 
   return (
-    <Block title="Password" desc="Changing it signs out every other device.">
-      {!open ? (
-        <Button tone="ghost" onClick={() => setOpen(true)}>
-          Change password
-        </Button>
-      ) : (
+    <Row
+      label="Password"
+      desc="Changing it signs out every other device."
+      action={!open && <EditButton label="Edit password" onClick={() => setOpen(true)} />}
+    >
+      {open && (
         <form
           noValidate
           onSubmit={(e) => {
@@ -633,7 +735,7 @@ function Password() {
           </div>
         </form>
       )}
-    </Block>
+    </Row>
   );
 }
 
@@ -663,12 +765,18 @@ function DeleteAccount() {
   };
 
   return (
-    <Block title="Delete account" desc="Removes your profile and signs out every device. This can't be undone.">
-      {!open ? (
-        <Button tone="danger-outline" onClick={() => setOpen(true)}>
-          Delete account
-        </Button>
-      ) : (
+    <Row
+      label="Close your account"
+      desc="Permanently deletes your profile and signs out every device."
+      action={
+        !open && (
+          <Button type="button" tone="danger" className="h-9" onClick={() => setOpen(true)}>
+            Delete Account
+          </Button>
+        )
+      }
+    >
+      {open && (
         <form
           noValidate
           onSubmit={(e) => {
@@ -707,6 +815,6 @@ function DeleteAccount() {
           </div>
         </form>
       )}
-    </Block>
+    </Row>
   );
 }

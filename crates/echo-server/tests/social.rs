@@ -1088,3 +1088,32 @@ async fn notification_settings_levels_and_mutes_are_stored_and_synced() {
     assert!(n.overrides.iter().all(|o| o.id != ch));
 }
 
+
+#[tokio::test]
+async fn a_blocker_hides_status_bio_and_banner() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = start(&dir.path().join("db")).await;
+    let (a, b) = (s.user("blocker").await, s.user("blocked").await);
+    s.befriend(&a, &b).await;
+    s.dm(&a, &b).await;
+    let r = s.call(Method::PATCH, "/users/@me", Some(&a.token), Some(json!({"status_text": "secret status", "bio": "secret bio"}))).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+
+    let path = format!("/users/{}", a.id);
+    assert_eq!(s.get(&b, &path).await.body["bio"], "secret bio");
+
+    let r = s.call(Method::POST, &format!("/relationships/{}/block", a.id), Some(&a.token), None).await;
+    assert_ne!(r.status, StatusCode::OK, "can't block yourself: {}", r.body);
+    let r = s.call(Method::POST, &format!("/relationships/{}/block", b.id), Some(&a.token), None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+
+    let profile = s.get(&b, &path).await.body;
+    assert_eq!(profile["bio"], Value::Null);
+    assert_eq!(profile["user"]["status_text"], Value::Null);
+    assert_eq!(profile["presence"], "offline");
+    assert!(!s.get(&b, "/users/@me/channels").await.body.to_string().contains("secret"));
+    let (_gw, ready) = Gw::connect(&s, &b).await;
+    assert!(!serde_json::to_string(&ready).unwrap().contains("secret"));
+    // Only the person who was blocked loses sight of anything.
+    assert_eq!(s.get(&a, &path).await.body["bio"], "secret bio");
+}

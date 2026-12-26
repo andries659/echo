@@ -144,6 +144,11 @@ pub enum Event {
         channel_id: Snowflake,
         message_id: Snowflake,
     },
+    /// You marked a message unread: everything from it on is unread again.
+    ChannelUnread {
+        channel_id: Snowflake,
+        message_id: Snowflake,
+    },
     /// Someone started typing. Clients show it for ~8 s unless renewed.
     TypingStart {
         channel_id: Snowflake,

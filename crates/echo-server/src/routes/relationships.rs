@@ -14,7 +14,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
-use echo_shared::api::{FriendRequest, Relationship, RelationshipKind};
+use echo_shared::api::{Presence, FriendRequest, Relationship, RelationshipKind};
 use echo_shared::gateway::Event;
 use echo_shared::Snowflake;
 
@@ -112,23 +112,23 @@ async fn befriend(state: &AppState, me: i64, target: &UserRow) -> AppResult<Rela
         .check(&format!("friend:{me}"), Limit::FRIEND_REQUEST_PER_USER)?;
     let blocked_by_them = store::relationships::get(&state.db, target.id, me).await?
         == Some(RelationshipKind::Blocked);
-    if !blocked_by_them {
-        let privacy = store::users::privacy(&state.db, target.id).await?;
-        let allowed = match privacy.friend_req_permission {
+    let privacy = store::users::privacy(&state.db, target.id).await?;
+    let allowed = !blocked_by_them
+        && match privacy.friend_req_permission {
             0 => false,
             1 => store::relationships::have_mutual_friend(&state.db, me, target.id).await?,
             _ => true,
         };
-        if !allowed {
-            return Err(AppError::coded(
-                StatusCode::FORBIDDEN,
-                "requests_closed",
-                "They aren't accepting friend requests from you.",
-            ));
-        }
+    // A block answers like closed requests do, so it isn't spelled out.
+    if !allowed {
+        return Err(AppError::coded(
+            StatusCode::FORBIDDEN,
+            "requests_closed",
+            "They aren't accepting friend requests from you.",
+        ));
     }
     if let Err(e) =
-        store::relationships::request(&state.db, me, target.id, !blocked_by_them, now).await
+        store::relationships::request(&state.db, me, target.id, now).await
     {
         if store::is_unique_violation(&e) {
             // They sent one at the same moment, or a double click.
@@ -146,12 +146,10 @@ async fn befriend(state: &AppState, me: i64, target: &UserRow) -> AppResult<Rela
     state
         .hub
         .dispatch(me, Event::RelationshipUpsert(mine.clone()));
-    if !blocked_by_them {
-        if let Some(theirs) = store::relationships::get_full(&state.db, target.id, me).await? {
-            state
-                .hub
-                .dispatch(target.id, Event::RelationshipUpsert(theirs));
-        }
+    if let Some(theirs) = store::relationships::get_full(&state.db, target.id, me).await? {
+        state
+            .hub
+            .dispatch(target.id, Event::RelationshipUpsert(theirs));
     }
     Ok(mine)
 }
@@ -181,8 +179,11 @@ async fn remove(
     state
         .hub
         .dispatch(auth.user_id, Event::RelationshipRemove { user_id: id });
-    if prev != RelationshipKind::Blocked {
-        // Harmless if they never had a row (an undelivered request).
+    if prev == RelationshipKind::Blocked {
+        refresh_for(&state, auth.user_id, id.0).await?;
+        crate::presence::announce_logged(&state, auth.user_id).await;
+    } else {
+        // Harmless if they never had a row.
         state.hub.dispatch(
             id.0,
             Event::RelationshipRemove {
@@ -204,6 +205,11 @@ async fn block(
     store::users::find_public(&state.db, id.0)
         .await?
         .ok_or(AppError::NotFound)?;
+    // Who could see the blocker online before the block takes that away.
+    let saw_me = store::users::presence_audience(&state.db, auth.user_id)
+        .await?
+        .iter()
+        .any(|(uid, _)| *uid == id.0);
     let theirs = store::relationships::block(&state.db, auth.user_id, id.0, now_ms())
         .await
         .map_err(|e| {
@@ -227,5 +233,27 @@ async fn block(
             },
         );
     }
+    refresh_for(&state, auth.user_id, id.0).await?;
+    if saw_me {
+        state.hub.dispatch(
+            id.0,
+            Event::PresenceUpdate {
+                user_id: Snowflake(auth.user_id),
+                presence: Presence::Offline,
+                activity: None,
+            },
+        );
+    }
     Ok(Json(mine))
+}
+
+/// Send `viewer` a fresh copy of `user`, so a block or unblock shows at once.
+/// The gateway's block filter decides what's left in it.
+async fn refresh_for(state: &AppState, user: i64, viewer: i64) -> AppResult<()> {
+    if store::users::audience(&state.db, viewer).await?.contains(&user) {
+        if let Some((public, _)) = store::users::find_public(&state.db, user).await? {
+            state.hub.dispatch(viewer, Event::UserUpdate(public));
+        }
+    }
+    Ok(())
 }

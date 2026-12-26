@@ -9,6 +9,7 @@ import {
   Settings,
   UserPlus,
   Bell,
+  Flag,
   BellOff,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -39,12 +40,16 @@ import { useSidebar } from "../../stores/sidebar";
 import { channelIsMuted, copyText } from "./GuildContextMenu";
 import { contextMenuAt, useLongPress } from "../../lib/longPress";
 import { channelIcon } from "./ChannelIcon";
+import { useBackHandler } from "../../lib/androidBack";
+import { useUi } from "../../stores/ui";
+import { ReportsDialog } from "./ReportsDialog";
 
 type Open =
   | { kind: "invite" }
   | { kind: "settings" }
   | { kind: "nickname" }
   | { kind: "leave" }
+  | { kind: "reports" }
   | { kind: "notify"; scope: "guild" | "channel"; id: string; title: string; inherits: string }
   | { kind: "create"; channelKind: ChannelKind; parentId: string | null }
   | { kind: "edit"; channel: GuildChannel }
@@ -111,9 +116,6 @@ export function GuildNav({
       onEdit={canIn(c, "MANAGE_CHANNELS") ? () => setOpen({ kind: "edit", channel: c }) : undefined}
       onDelete={canIn(c, "MANAGE_CHANNELS") ? () => setOpen({ kind: "delete", channel: c }) : undefined}
       onInvite={has(guild.permissions, "CREATE_INVITE") ? () => setOpen({ kind: "inviteTo" }) : undefined}
-      onNotify={() =>
-        setOpen({ kind: "notify", scope: "channel", id: c.id, title: `#${c.name} in ${guild.name}`, inherits: `Same as ${guild.name}` })
-      }
     />
   );
 
@@ -172,6 +174,9 @@ export function GuildNav({
                   onClick={() => setOpen({ kind: "create", channelKind: "category", parentId: null })}
                 />
               </>
+            )}
+            {has(guild.permissions, "MANAGE_MESSAGES") && (
+              <MenuItem icon={Flag} label="Reports" onClick={() => setOpen({ kind: "reports" })} />
             )}
             <MenuItem
               icon={Bell}
@@ -301,6 +306,7 @@ export function GuildNav({
       {open?.kind === "notify" && (
         <NotificationDialog scope={open.scope} id={open.id} title={open.title} inherits={open.inherits} onClose={close} />
       )}
+      {open?.kind === "reports" && <ReportsDialog guildId={guild.id} onClose={close} />}
       {open?.kind === "settings" && <GuildSettings guildId={guild.id} onClose={close} />}
       {open?.kind === "nickname" && <NicknameDialog guild={guild} onClose={close} />}
       {open?.kind === "create" && (
@@ -338,7 +344,6 @@ function ChannelRow({
   onEdit,
   onDelete,
   onInvite,
-  onNotify,
 }: {
   channel: GuildChannel;
   guild: Guild;
@@ -348,7 +353,6 @@ function ChannelRow({
   onEdit?: () => void;
   onDelete?: () => void;
   onInvite?: () => void;
-  onNotify: () => void;
 }) {
   const notif = useLive((s) => s.notif);
   const badge = channelBadge(c, notif);
@@ -358,6 +362,7 @@ function ChannelRow({
   const silenced = isMuted(ov) || ov?.level === "nothing";
   const voice = c.kind === "voice";
   const Icon = channelIcon(c.kind);
+  const openPost = useUi((s) => s.openPostRow);
   const joined = useVoice((s) => s.channelId === c.id && s.status !== "idle");
   const busy = useVoice((s) => s.status === "joining");
   const canJoin = canIn(c, "CONNECT");
@@ -375,7 +380,7 @@ function ChannelRow({
           : `${c.name}${pings ? `, ${pings} mentions` : unread ? ", unread messages" : ""}`
       }
       className={clsx(
-        "flex w-full min-w-0 items-center gap-1.5 rounded-md py-1.5 pr-14 pl-2 text-left text-[0.9375rem] transition-colors",
+        "flex w-full min-w-0 items-center gap-1.5 rounded-md py-1.5 pr-8 pl-2 text-left text-[0.9375rem] transition-colors",
         voice
           ? joined
             ? "text-ok hover:bg-hover/60"
@@ -412,20 +417,6 @@ function ChannelRow({
       ) : (
         button
       )}
-      {!voice && (
-        <button
-          type="button"
-          aria-label={`Notification settings for ${c.name}`}
-          onClick={onNotify}
-          className={clsx(
-            "absolute top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded bg-panel/80 text-faint hover:text-fg focus-visible:opacity-100",
-            onEdit ? "right-8" : "right-1.5",
-            "opacity-0 group-hover:opacity-100",
-          )}
-        >
-          <Bell className="size-3.5" />
-        </button>
-      )}
       {onEdit && (
         <button
           type="button"
@@ -441,6 +432,11 @@ function ChannelRow({
       )}
       </div>
       {voice && <VoiceParticipants guild={guild} channel={c} />}
+      {openPost?.channelId === c.id && (
+        <p className="ml-5 flex items-center gap-1.5 truncate border-l-2 border-line py-1 pl-3 text-sm font-medium text-muted">
+          <span className="truncate">{openPost.title}</span>
+        </p>
+      )}
       {menu && (
         <ContextMenu
           at={menu}
@@ -511,6 +507,7 @@ function categoryItems(
 
 function Menu({ onClose, children }: { onClose: () => void; children: React.ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
+  useBackHandler(true, onClose);
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) onClose();

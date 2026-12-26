@@ -11,6 +11,8 @@ import type { ChatTarget } from "./ChatView";
 import { EmojiPicker } from "./EmojiPicker";
 import { useMentionPool } from "./useMentionPool";
 import { useUploads } from "./useUploads";
+import { canIn } from "../../lib/permissions";
+import { TagLabel } from "./TagLabel";
 
 /** A new forum post: its title is the message's first line, the rest follows. */
 export function NewPostForm({
@@ -27,6 +29,11 @@ export function NewPostForm({
   const [picking, setPicking] = useState(false);
   const [tags, setTags] = useState<number[]>([]);
   const forum = useLive((s) => (target.guildId ? s.guilds[target.guildId]?.channels.find((c) => c.id === target.id)?.forum : undefined));
+  const channel = useLive((s) => (target.guildId ? s.guilds[target.guildId]?.channels.find((c) => c.id === target.id) : undefined));
+  // Some tags are for moderators to apply.
+  const moderator = !!channel && canIn(channel, "MANAGE_MESSAGES");
+  const usable = forum?.tags.filter((t) => moderator || !t.moderated) ?? [];
+  const needTag = !!forum?.require_tag && usable.length > 0 && tags.length === 0;
   const area = useRef<HTMLTextAreaElement>(null);
   const files = useRef<HTMLInputElement>(null);
   const emojiBtn = useRef<HTMLButtonElement>(null);
@@ -35,7 +42,7 @@ export function NewPostForm({
   const guildEmoji = useAllEmoji(target.guildId);
 
   const over = [...`${title}\n${message}`.trim()].length > MESSAGE_MAX;
-  const canPost = !!title.trim() && !over && !uploads.uploading && !(forum?.require_tag && tags.length === 0);
+  const canPost = !!title.trim() && !over && !uploads.uploading && !needTag;
 
   const post = async () => {
     if (!canPost) return;
@@ -150,9 +157,9 @@ export function NewPostForm({
           </>
         )}
       </div>
-      {!!forum?.tags.length && (
+      {usable.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
-          {forum.tags.map((t) => (
+          {usable.map((t) => (
             <button
               key={t.id}
               type="button"
@@ -160,10 +167,10 @@ export function NewPostForm({
               onClick={() => setTags((v) => (v.includes(t.id) ? v.filter((x) => x !== t.id) : [...v, t.id]))}
               className={clsx("rounded-full px-3 py-1 text-xs font-medium ring-1", tags.includes(t.id) ? "bg-accent text-on-accent ring-accent" : "ring-line")}
             >
-              {t.name}
+              <TagLabel tag={t} />
             </button>
           ))}
-          {forum.require_tag && tags.length === 0 && <span className="text-xs text-muted">Pick at least one tag.</span>}
+          {needTag && <span className="text-xs text-muted">Pick at least one tag.</span>}
         </div>
       )}
       <div className="flex items-center gap-3 border-t border-line p-3">

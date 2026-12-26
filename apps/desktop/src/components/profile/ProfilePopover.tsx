@@ -11,6 +11,7 @@ import { EchoMark } from "../ui/Logo";
 import { useMe } from "../../stores/auth";
 import { nameOf, useLive } from "../../stores/live";
 import { PRESENCE_LABEL, useActivity, usePresence } from "../../stores/presence";
+import { requestFailed } from "../ui/RequestFailed";
 import { toast } from "../../stores/toast";
 import { Banner } from "../ui/Avatar";
 import { ActivityCard } from "../presence/ActivityCard";
@@ -18,6 +19,7 @@ import { PresenceAvatar, StatusEmoji, StatusIcon } from "../presence/StatusIcon"
 import { Button } from "../ui/Field";
 import { Sheet } from "../ui/Sheet";
 import { useNarrow } from "../../lib/media";
+import { useBackHandler } from "../../lib/androidBack";
 
 const MONTHS = ["Jan.", "Feb.", "Mar.", "Apr.", "May", "Jun.", "Jul.", "Aug.", "Sep.", "Oct.", "Nov.", "Dec."];
 
@@ -106,6 +108,7 @@ function ProfilePopover({
     };
   }, [anchor]);
 
+  useBackHandler(true, onClose);
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
       if (card.current?.contains(e.target as Node) || anchor?.contains(e.target as Node)) return;
@@ -207,6 +210,22 @@ export function ProfileCard({
     } finally {
       setBusy(false);
       setConfirmBlock(false);
+    }
+  };
+
+  // A refused request gets the same pop-up as on the Add friend page. The
+  // profile card closes first so it isn't left open behind it.
+  const addFriend = async () => {
+    setBusy(true);
+    try {
+      await api.friendAccept(userId);
+      toast.success("Friend request sent.");
+      onAction?.();
+    } catch (e) {
+      onAction?.();
+      requestFailed(e instanceof IpcError ? e.message : String(e));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -319,7 +338,7 @@ export function ProfileCard({
                     tone="ghost"
                     className="h-8 px-3"
                     busy={busy}
-                    onClick={() => run(() => api.friendAccept(userId), "Friend request sent.")}
+                    onClick={() => void addFriend()}
                   >
                     <UserPlus className="size-4" /> Add friend
                   </Button>

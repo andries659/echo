@@ -8,6 +8,7 @@ import { nameOf, relationshipsOf, useLive } from "../../stores/live";
 import { useStatusLine } from "../../stores/presence";
 import { toast } from "../../stores/toast";
 import { CustomStatus, PresenceAvatar } from "../presence/StatusIcon";
+import { requestFailed } from "../ui/RequestFailed";
 import { Button } from "../ui/Field";
 import { IconButton } from "../ui/IconButton";
 import { ProfileTrigger } from "../profile/ProfilePopover";
@@ -226,7 +227,7 @@ function AddFriend() {
       setName("");
     } catch (err) {
       const { fields, form } = splitError(err, ["username"]);
-      setError(fields.username ?? form ?? "Couldn't send that request.");
+      requestFailed(fields.username ?? form ?? "Couldn't send that request.");
     } finally {
       setBusy(false);
     }

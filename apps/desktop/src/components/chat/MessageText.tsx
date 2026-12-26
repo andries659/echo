@@ -1,4 +1,6 @@
-import { Hash } from "lucide-react";
+import clsx from "clsx";
+import { AtSign, ChevronRight, Hash, MessageCircle } from "lucide-react";
+import { dmName } from "../../lib/dm";
 import { memo, useMemo, useState } from "react";
 import type { GuildEmoji } from "../../lib/types";
 import { api, IpcError } from "../../lib/ipc";
@@ -15,6 +17,7 @@ import { channelIcon } from "../guild/ChannelIcon";
 import { ProfileTrigger } from "../profile/ProfilePopover";
 import { Dialog } from "../ui/Dialog";
 import { PresenceAvatar } from "../presence/StatusIcon";
+import { MESSAGE_LINK, openMessage } from "../../lib/messageLink";
 
 const chip =
   "rounded px-1 font-medium bg-accent/15 text-accent hover:bg-accent/25 hover:underline align-baseline";
@@ -69,10 +72,10 @@ export const MessageText = memo(function MessageText({
 function Linked({ text }: { text: string }) {
   return (
     <>
-      {linkify(text).map((p, i) =>
+      {text.split(MESSAGE_LINK).flatMap((part, n) => (n % 2 ? [<MessageLink key={`m${n}`} url={part} />] : linkify(part).map((p, i) =>
         p.link ? (
           <a
-            key={i}
+            key={`${n}:${i}`}
             href={p.url}
             title={p.url}
             rel="noreferrer noopener"
@@ -88,10 +91,36 @@ function Linked({ text }: { text: string }) {
             {p.text}
           </a>
         ) : (
-          <span key={i}>{p.text}</span>
+          <span key={`${n}:${i}`}>{p.text}</span>
         ),
-      )}
+      )))}
     </>
+  );
+}
+
+/** A link to another message, made with "Copy Message Link": where it is, then a speech bubble. */
+function MessageLink({ url }: { url: string }) {
+  const [guild, channel, message] = url.split("/").slice(-3);
+  const guildId = guild === "@me" ? undefined : guild;
+  const target = useLive((s) => (guildId ? s.guilds[guildId]?.channels.find((c) => c.id === channel) : undefined));
+  const dm = useLive((s) => (guildId ? undefined : s.dms[channel]));
+  const Icon = target ? channelIcon(target.kind) : dm ? AtSign : Hash;
+  const name = target?.name ?? (dm ? dmName(dm) : "unknown");
+  return (
+    <button
+      type="button"
+      className={clsx(chip, "inline-flex max-w-full items-center gap-1")}
+      aria-label={`Go to a message in ${name}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (!openMessage(guildId, channel, message)) toast.info("You don't have access to that message.");
+      }}
+    >
+      <Icon className="size-3.5 shrink-0" />
+      <span className="truncate">{name}</span>
+      <ChevronRight className="size-3.5 shrink-0 opacity-70" />
+      <MessageCircle className="size-3.5 shrink-0 fill-current" />
+    </button>
   );
 }
 

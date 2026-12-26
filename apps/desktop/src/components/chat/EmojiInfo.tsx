@@ -4,6 +4,7 @@ import { mediaSrc } from "../../lib/ipc";
 import type { EmojiGuild, GuildEmoji } from "../../lib/types";
 import { useLive } from "../../stores/live";
 import { GuildIcon } from "../guild/GuildIcon";
+import { useBackHandler } from "../../lib/androidBack";
 
 const W = 240;
 
@@ -92,6 +93,7 @@ function Card({
     };
   }, [anchor]);
 
+  useBackHandler(true, onClose);
   useEffect(() => {
     const down = (e: PointerEvent) => {
       const t = e.target as Node;

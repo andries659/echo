@@ -11,6 +11,7 @@ pub mod gateway;
 pub mod guilds;
 pub mod mailer;
 pub mod attach;
+pub mod block_filter;
 pub mod media;
 pub mod presence;
 pub mod rate_limit;
@@ -47,7 +48,10 @@ pub fn app(state: state::AppState) -> Router {
         axum::http::StatusCode::REQUEST_TIMEOUT,
         Duration::from_secs(180),
     ));
-    api.merge(uploads).layer(TraceLayer::new_for_http()).with_state(state)
+    api.merge(uploads)
+        .layer(axum::middleware::from_fn_with_state(state.clone(), block_filter::layer))
+        .layer(TraceLayer::new_for_http())
+        .with_state(state)
 }
 
 /// Once an hour: drop uploads nobody sent and files nothing refers to.
