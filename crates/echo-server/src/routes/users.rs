@@ -393,6 +393,10 @@ async fn delete_me(
         .iter()
         .map(|r| r.user.id.0)
         .collect();
+    // Their bots go with them.
+    for bot in store::bots::owned_by(&state.db, user.id).await? {
+        crate::routes::bots::destroy(&state, bot.id.0).await?;
+    }
     store::users::soft_delete(&state.db, user.id, now_ms()).await?;
     for key in [&user.avatar_key, &user.banner_key].into_iter().flatten() {
         forget_media(&state, key).await?;

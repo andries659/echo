@@ -20,7 +20,8 @@ import { usePaneVisible } from "../../lib/media";
 import { canIn, canOpenSettings, has, isOwner } from "../../lib/permissions";
 import type { ChannelKind, Guild, GuildChannel } from "../../lib/types";
 import { useMe } from "../../stores/auth";
-import { channelBadge, expectDeparture, isUnread, useLive } from "../../stores/live";
+import { toast } from "../../stores/toast";
+import { channelBadge, expectDeparture, isUnread, plainText, useLive } from "../../stores/live";
 import { findOverride, isMuted } from "../../lib/notifications";
 import { NotificationDialog } from "../notifications/NotificationDialog";
 import { PingBadge } from "../notifications/PingBadge";
@@ -363,6 +364,20 @@ function ChannelRow({
   const voice = c.kind === "voice";
   const Icon = channelIcon(c.kind);
   const openPost = useUi((s) => s.openPostRow);
+  const users = useLive((s) => s.users);
+  // Followed posts stay listed wherever you are, until they've been quiet too long.
+  const posts = (c.followed_posts ?? []).filter(
+    (p) => openPost?.postId === p.id || Date.now() - p.active_at < (c.post_states?.[p.id]?.hide_after || 4320) * 60_000,
+  );
+  // The post you're reading is listed even if you don't follow it.
+  if (openPost?.channelId === c.id && !posts.some((p) => p.id === openPost.postId)) {
+    posts.unshift({ id: openPost.postId, title: openPost.title, active_at: Date.now() });
+  }
+  const openFollowed = (postId: string) => {
+    // Ask for the post first, so opening the forum doesn't load over it.
+    void useLive.getState().jumpTo(c.id, postId).catch(() => toast.error("Couldn't open that post."));
+    onOpen();
+  };
   const joined = useVoice((s) => s.channelId === c.id && s.status !== "idle");
   const busy = useVoice((s) => s.status === "joining");
   const canJoin = canIn(c, "CONNECT");
@@ -432,10 +447,27 @@ function ChannelRow({
       )}
       </div>
       {voice && <VoiceParticipants guild={guild} channel={c} />}
-      {openPost?.channelId === c.id && (
-        <p className="ml-5 flex items-center gap-1.5 truncate border-l-2 border-line py-1 pl-3 text-sm font-medium text-muted">
-          <span className="truncate">{openPost.title}</span>
-        </p>
+      {posts.length > 0 && (
+        <ul aria-label={`Posts in ${c.name}`} className="ml-4">
+          {posts.map((p, i) => (
+            <li key={p.id} className="relative pl-4">
+              {/* The tree line: down to this row, and on past it unless it's the last. */}
+              <span aria-hidden className={clsx("absolute top-0 left-0 border-l-2 border-line", i === posts.length - 1 ? "h-1/2" : "h-full")} />
+              <span aria-hidden className="absolute top-1/2 left-0 w-2.5 border-t-2 border-line" />
+              <button
+                type="button"
+                aria-current={openPost?.postId === p.id || undefined}
+                onClick={() => openFollowed(p.id)}
+                className={clsx(
+                  "block w-full truncate rounded-md px-2 py-1 text-left text-sm font-medium hover:bg-hover/60 hover:text-fg",
+                  openPost?.postId === p.id ? "bg-accent-soft text-fg" : "text-muted",
+                )}
+              >
+                {plainText(p.title, users, guild)}
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
       {menu && (
         <ContextMenu

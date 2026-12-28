@@ -352,6 +352,37 @@ impl SessionManager {
             .await
     }
 
+    pub async fn bots(&self) -> Result<Vec<Bot>, ClientError> {
+        self.authed_json(Method::GET, "users/@me/bots", None::<&()>).await
+    }
+
+    pub async fn create_bot(&self, username: String) -> Result<BotWithToken, ClientError> {
+        self.authed_json(Method::POST, "users/@me/bots", Some(&CreateBotRequest { username })).await
+    }
+
+    pub async fn reset_bot_token(&self, bot: Snowflake) -> Result<BotWithToken, ClientError> {
+        self.authed_json(Method::POST, &format!("users/@me/bots/{bot}/token"), None::<&()>).await
+    }
+
+    pub async fn delete_bot(&self, bot: Snowflake) -> Result<(), ClientError> {
+        self.authed_empty(Method::DELETE, &format!("users/@me/bots/{bot}"), None::<&()>).await
+    }
+
+    pub async fn add_bot(&self, guild: Snowflake, bot_id: Snowflake) -> Result<(), ClientError> {
+        self.authed_empty(Method::POST, &format!("guilds/{guild}/bots"), Some(&AddBotRequest { bot_id })).await
+    }
+
+    pub async fn follow_post(
+        &self,
+        channel: Snowflake,
+        message: Snowflake,
+        follow: bool,
+    ) -> Result<(), ClientError> {
+        let method = if follow { Method::PUT } else { Method::DELETE };
+        self.authed_empty(method, &format!("channels/{channel}/posts/{message}/follow"), None::<&()>)
+            .await
+    }
+
     pub async fn ack(&self, channel: Snowflake, message_id: Snowflake) -> Result<(), ClientError> {
         self.authed_empty(
             Method::POST,

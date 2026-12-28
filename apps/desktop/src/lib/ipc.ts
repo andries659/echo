@@ -43,7 +43,7 @@ import type {
   Prefs,
   SelfUser,
   SessionInfo,
-  UpdateProfileRequest, MessageReport, PostState
+  UpdateProfileRequest, MessageReport, PostState, Bot
 } from "./types";
 
 export class IpcError extends Error {
@@ -214,6 +214,13 @@ export const api = {
   dismissReport: (guild_id: string, message_id: string) => call<void>("report_dismiss", { req: { guild_id, message_id } }),
   updatePost: (channel_id: string, message_id: string, patch: Partial<PostState> & { tags?: number[] }) =>
     call<void>("post_update", { req: { channel_id, message_id, patch } }),
+  bots: () => call<Bot[]>("bots_list"),
+  createBot: (username: string) => call<{ bot: Bot; token: string }>("bot_create", { req: { username } }),
+  resetBotToken: (bot_id: string) => call<{ bot: Bot; token: string }>("bot_reset_token", { req: { bot_id } }),
+  deleteBot: (bot_id: string) => call<void>("bot_delete", { req: { bot_id } }),
+  addBot: (guild_id: string, bot_id: string) => call<void>("bot_add", { req: { guild_id, bot_id } }),
+  followPost: (channel_id: string, message_id: string, follow: boolean) =>
+    call<void>("post_follow", { req: { channel_id, message_id, follow } }),
   ack: (channel_id: string, message_id: string) => call<void>("channel_ack", { req: { channel_id, message_id } }),
   typing: (channel_id: string) => call<void>("channel_typing", { req: { channel_id } }),
 

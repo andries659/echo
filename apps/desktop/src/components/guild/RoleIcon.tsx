@@ -60,12 +60,16 @@ export function useMemberColorRole(guildId?: string, userId?: string): Role | un
  * The tag someone wears, drawn as a small chip. It's theirs, not the
  * community's, so it shows the same everywhere, DMs included.
  */
-export function UserTagChip({ user, className }: { user: Pick<PublicUser, "id" | "tag">; className?: string }) {
+export function UserTagChip({ user, className }: { user: Pick<PublicUser, "id" | "tag" | "bot">; className?: string }) {
   const me = useMe();
   const live = useLive((s) => s.users[user.id]);
   // Your own changes arrive on your account; other people's in the live list.
   const tag = me?.id === user.id ? me.tag : (live ?? user).tag;
-  if (!tag) return null;
+  const bot = (live ?? user).bot;
+  const badge = bot ? (
+    <span className={clsx("shrink-0 rounded bg-accent px-1 text-[0.625rem] font-bold leading-4 text-on-accent", className)}>APP</span>
+  ) : null;
+  if (!tag) return badge;
   const color = roleColor(tag.color ?? null);
   // A span, not a button: the chip often sits inside a row that is one already.
   const show = (e: React.SyntheticEvent) => {
@@ -74,6 +78,8 @@ export function UserTagChip({ user, className }: { user: Pick<PublicUser, "id" |
     useServerCard.getState().open(tag.guild_id);
   };
   return (
+    <>
+    {badge}
     <span
       className={clsx(
         "inline-flex max-w-24 shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-px text-[0.6875rem] font-semibold leading-4",
@@ -89,5 +95,6 @@ export function UserTagChip({ user, className }: { user: Pick<PublicUser, "id" |
       <TagBadge badge={tag.badge} className="size-3 shrink-0" />
       <span className="truncate">{tag.name}</span>
     </span>
+    </>
   );
 }

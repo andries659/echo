@@ -201,6 +201,16 @@ async fn next_frame(stream: &mut Stream) -> Result<ClientFrame, Closing> {
 }
 
 async fn authenticate(state: &AppState, token: &str) -> Result<(i64, i64), Closing> {
+    if token.starts_with("bot.") {
+        return match crate::auth::bot_user(state, token).await {
+            Ok(Some(id)) => Ok((id, -id)),
+            Ok(None) => Err(Closing(close::SESSION_ENDED, "bot token invalid")),
+            Err(e) => {
+                tracing::error!(error = %e, "gateway bot check failed");
+                Err(Closing(1011, "server error"))
+            }
+        };
+    }
     let claims = state.jwt.verify(token).map_err(|e| match e {
         AccessError::Expired => Closing(close::AUTH_FAILED, "access token expired"),
         AccessError::Invalid => Closing(close::AUTH_FAILED, "access token invalid"),

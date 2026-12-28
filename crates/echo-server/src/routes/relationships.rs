@@ -52,6 +52,9 @@ async fn request_by_username(
                 "No one goes by that username. Check the spelling, including dots and underscores."
                     .into(),
         })?;
+    if store::bots::is_bot(&state.db, target.id).await? {
+        return Err(AppError::BadRequest("Bots can't be added as friends.".into()));
+    }
     befriend(&state, auth.user_id, &target).await.map(Json)
 }
 

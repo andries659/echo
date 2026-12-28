@@ -163,6 +163,13 @@ export interface PublicUser {
   status_text: string | null;
   status_emoji: string | null;
   deleted: boolean;
+  bot?: boolean;
+}
+
+export interface Bot {
+  id: string;
+  username: string;
+  created_at: number;
 }
 
 export type RelationshipKind = "friend" | "outgoing" | "incoming" | "blocked";
@@ -406,6 +413,8 @@ export interface GuildChannel {
   /** Tags on forum posts, by message id. */
   post_tags?: Record<string, number[]>;
   post_states?: Record<string, PostState>;
+  /** Forum posts you follow. */
+  followed_posts?: FollowedPost[];
   id: string;
   guild_id: string;
   kind: ChannelKind;
@@ -665,4 +674,15 @@ export interface PostState {
   closed: boolean;
   locked: boolean;
   pinned: boolean;
+  slowmode?: number;
+  /** Minutes; 0 or absent is the default of 3 days. */
+  hide_after?: number;
+  spoiler?: boolean;
+}
+
+export interface FollowedPost {
+  id: string;
+  title: string;
+  /** Unix milliseconds. */
+  active_at: number;
 }

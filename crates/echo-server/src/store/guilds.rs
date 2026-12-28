@@ -782,6 +782,8 @@ pub struct ChannelRow {
     pub forum: Option<ForumSettings>,
     pub post_tags: std::collections::HashMap<String, Vec<u32>>,
     pub post_states: std::collections::HashMap<String, echo_shared::api::PostState>,
+    /// Followed posts, by user id.
+    pub follows: std::collections::HashMap<i64, Vec<echo_shared::api::FollowedPost>>,
 }
 
 const CHANNEL_COLS: &str = "id, guild_id, kind, name, topic, parent_id, position, last_message_id, forum_settings";
@@ -809,6 +811,7 @@ fn channel_from_row(r: &AnyRow) -> Result<Option<ChannelRow>, sqlx::Error> {
         }),
         post_tags: Default::default(),
         post_states: Default::default(),
+        follows: Default::default(),
     }))
 }
 
@@ -839,7 +842,7 @@ pub async fn channels(db: &Db, guild: i64) -> Result<Vec<ChannelRow>, sqlx::Erro
         }
     }
     let rows = sqlx::query(
-        "SELECT p.channel_id, p.message_id, p.closed, p.locked, p.pinned FROM post_state p \
+        "SELECT p.channel_id, p.message_id, p.closed, p.locked, p.pinned, p.slowmode, p.hide_after, p.spoiler FROM post_state p \
          JOIN channels c ON c.id = p.channel_id WHERE c.guild_id = $1",
     )
     .bind(guild)
@@ -850,6 +853,35 @@ pub async fn channels(db: &Db, guild: i64) -> Result<Vec<ChannelRow>, sqlx::Erro
         let message: i64 = r.try_get("message_id")?;
         if let Some(c) = all.iter_mut().find(|c| c.id == channel) {
             c.post_states.insert(message.to_string(), super::posts::from_row(r)?);
+        }
+    }
+    let rows = sqlx::query(
+        "SELECT f.channel_id, f.message_id, f.user_id, f.followed_at, m.content, \
+         (SELECT MAX(r.id) FROM messages r WHERE r.deleted_at IS NULL AND (r.reply_to_id = m.id \
+          OR r.reply_to_id IN (SELECT q.id FROM messages q WHERE q.reply_to_id = m.id))) AS last_reply \
+         FROM post_follows f \
+         JOIN messages m ON m.id = f.message_id AND m.deleted_at IS NULL \
+         JOIN channels c ON c.id = f.channel_id WHERE c.guild_id = $1 ORDER BY f.message_id DESC",
+    )
+    .bind(guild)
+    .fetch_all(&db.pool)
+    .await?;
+    for r in &rows {
+        let channel: i64 = r.try_get("channel_id")?;
+        let message: i64 = r.try_get("message_id")?;
+        let content: String = r.try_get("content")?;
+        let followed_at: i64 = r.try_get("followed_at")?;
+        let last_reply: Option<i64> = r.try_get("last_reply")?;
+        let active_at = echo_shared::Snowflake(last_reply.unwrap_or(message))
+            .timestamp_ms()
+            .max(followed_at.max(0) as u64);
+        let title = content.lines().next().map(str::trim).filter(|t| !t.is_empty()).unwrap_or("Post");
+        if let Some(c) = all.iter_mut().find(|c| c.id == channel) {
+            c.follows.entry(r.try_get("user_id")?).or_default().push(echo_shared::api::FollowedPost {
+                id: echo_shared::Snowflake(message),
+                title: title.chars().take(100).collect(),
+                active_at,
+            });
         }
     }
     Ok(display_order(all))
@@ -1356,6 +1388,7 @@ mod tests {
             forum: None,
             post_tags: Default::default(),
         post_states: Default::default(),
+        follows: Default::default(),
             parent_id: parent,
             position,
             last_message_id: None,

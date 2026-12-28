@@ -10,7 +10,8 @@ export type SettingsSection =
   | "voice"
   | "linked"
   | "appearance"
-  | "connection";
+  | "connection"
+  | "bots";
 
 /** On a phone only one pane shows: the conversation list, or what you opened. */
 export type MobilePane = "list" | "main";
@@ -22,9 +23,7 @@ interface UiStore {
   /** A forum post is open beside its list, where the side panel would be. */
   postOpen: boolean;
   /** The open forum post, listed under its forum in the sidebar. */
-  openPostRow: { channelId: string; title: string } | null;
-  /** A post whose text should open for editing. */
-  editPost: string | null;
+  openPostRow: { channelId: string; postId: string; title: string } | null;
   setMobilePane: (p: MobilePane) => void;
   settingsOpen: boolean;
   settingsSection: SettingsSection;
@@ -37,7 +36,6 @@ export const useUi = create<UiStore>((set) => ({
   mobilePane: "list",
   postOpen: false,
   openPostRow: null,
-  editPost: null,
   setMobilePane: (mobilePane) => set({ mobilePane }),
   settingsOpen: false,
   settingsSection: "account",

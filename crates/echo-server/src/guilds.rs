@@ -277,6 +277,7 @@ impl GuildData {
                 forum: c.forum.clone().filter(|_| visible(c)),
                 post_tags: if visible(c) { c.post_tags.clone() } else { Default::default() },
                 post_states: if visible(c) { c.post_states.clone() } else { Default::default() },
+                followed_posts: if visible(c) { c.follows.get(&user).cloned().unwrap_or_default() } else { Vec::new() },
                 parent_id: c.parent_id.map(Snowflake),
                 position: c.position,
                 last_message_id: c.last_message_id.map(Snowflake),
@@ -376,6 +377,16 @@ pub async fn broadcast(state: &AppState, guild_id: i64) -> AppResult<()> {
             reads.get(&uid).unwrap_or(&none_reads),
         );
         state.hub.dispatch(uid, Event::GuildUpsert(Box::new(g)));
+    }
+    Ok(())
+}
+
+/// Refresh the channel list of everyone following a post.
+pub async fn send_to_followers(state: &AppState, guild_id: i64, followers: &[i64]) -> AppResult<()> {
+    for &user in followers {
+        if state.hub.session_count(user) > 0 && store::guilds::member(&state.db, guild_id, user).await?.is_some() {
+            send_to(state, guild_id, user).await?;
+        }
     }
     Ok(())
 }

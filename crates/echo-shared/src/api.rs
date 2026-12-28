@@ -183,6 +183,36 @@ pub struct PublicUser {
     pub deleted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag: Option<UserTag>,
+    /// A bot account, shown with an APP badge.
+    #[serde(default)]
+    pub bot: bool,
+}
+
+/// One of your bots.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Bot {
+    pub id: Snowflake,
+    pub username: String,
+    pub created_at: i64,
+}
+
+/// `POST /users/@me/bots`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateBotRequest {
+    pub username: String,
+}
+
+/// A new or reset token. The server keeps only a hash, so it's shown once.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BotWithToken {
+    pub bot: Bot,
+    pub token: String,
+}
+
+/// `POST /guilds/{id}/bots`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AddBotRequest {
+    pub bot_id: Snowflake,
 }
 
 /// `GET /users/{id}`: a profile as seen by the caller.
@@ -916,6 +946,18 @@ pub struct GuildChannel {
     /// Closed, locked and pinned forum posts, by message id.
     #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     pub post_states: std::collections::HashMap<String, PostState>,
+    /// Forum posts the receiver follows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub followed_posts: Vec<FollowedPost>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FollowedPost {
+    pub id: Snowflake,
+    /// The post's first line.
+    pub title: String,
+    /// Newest comment, or when it was followed (Unix milliseconds).
+    pub active_at: u64,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -923,6 +965,14 @@ pub struct PostState {
     pub closed: bool,
     pub locked: bool,
     pub pinned: bool,
+    /// Seconds between one person's comments on this post. 0 is off.
+    #[serde(default)]
+    pub slowmode: u32,
+    /// Minutes of quiet before a followed post leaves the channel list. 0 is the default.
+    #[serde(default)]
+    pub hide_after: u32,
+    #[serde(default)]
+    pub spoiler: bool,
 }
 
 /// `PATCH /channels/{id}/posts/{message}`. Absent fields stay as they are.
@@ -936,6 +986,12 @@ pub struct UpdatePostRequest {
     pub pinned: Option<bool>,
     #[serde(default)]
     pub tags: Option<Vec<u32>>,
+    #[serde(default)]
+    pub slowmode: Option<u32>,
+    #[serde(default)]
+    pub hide_after: Option<u32>,
+    #[serde(default)]
+    pub spoiler: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

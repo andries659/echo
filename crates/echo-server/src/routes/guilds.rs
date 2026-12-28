@@ -21,7 +21,7 @@ use axum::http::{header, StatusCode};
 use axum::response::{Html, IntoResponse};
 use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
-use echo_shared::api::{
+use echo_shared::api::{AddBotRequest, 
     Presence, ServerCard, GUILD_DESCRIPTION_MAX, GUILD_TRAITS_MAX, GUILD_TRAIT_LEN_MAX,
     ChannelKind, ChannelPosition, CreateChannelRequest, CreateGuildRequest, CreateGuildTagRequest,
     CreateInviteRequest, CreateRoleRequest, EquipTagRequest, Guild, GuildBan, GuildBannerColorsRequest,
@@ -47,6 +47,7 @@ pub fn router() -> Router<AppState> {
         .route("/guilds/{id}", get(get_guild).patch(update_guild).delete(delete_guild))
         .route("/guilds/{id}/card", get(server_card))
         .route("/guilds/{id}/join", post(join_from_tag))
+        .route("/guilds/{id}/bots", post(add_bot))
         .route("/guilds/{id}/channels", post(create_channel).patch(reorder_channels))
         .route("/channels/{id}", patch(update_channel).delete(delete_channel))
         .route(
@@ -149,6 +150,9 @@ async fn update_guild(
         store::guilds::update_name(&state.db, id.0, &validate::guild_name(name)?).await?;
     }
     if let Some(owner) = req.owner_id {
+        if store::bots::is_bot(&state.db, owner.0).await? {
+            return Err(AppError::BadRequest("A bot can't own a community.".into()));
+        }
         if !ctx.is_owner() {
             return Err(AppError::coded(
                 StatusCode::FORBIDDEN,
@@ -1270,6 +1274,24 @@ async fn join_invite(
         ));
     }
     add_and_announce(&state, gid, me).await
+}
+
+/// Put one of your bots in a community you manage. It starts with what
+/// everyone has; give it roles like any member.
+async fn add_bot(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<Snowflake>,
+    Json(req): Json<AddBotRequest>,
+) -> AppResult<StatusCode> {
+    let ctx = Ctx::load(&state, id.0, auth.user_id).await?;
+    ctx.require(Permissions::MANAGE_GUILD, "add bots")?;
+    let bot = crate::routes::bots::owned(&state, auth.user_id, req.bot_id.0).await?.id.0;
+    if store::guilds::member(&state.db, id.0, bot).await?.is_none() {
+        check_can_join(&state, id.0, bot).await?;
+        add_and_announce(&state, id.0, bot).await?;
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Not banned, and not in too many communities already.

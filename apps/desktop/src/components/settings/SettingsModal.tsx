@@ -1,5 +1,5 @@
 import clsx from "clsx";
-import { ArrowLeft, Bell, Bookmark, Globe, Laptop, Link2, LogOut, MessageCircle, Mic, Palette, Pencil, UserRound, X } from "lucide-react";
+import { ArrowLeft, Bell, Bot, Bookmark, Globe, Laptop, Link2, LogOut, MessageCircle, Mic, Palette, Pencil, UserRound, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../lib/ipc";
@@ -18,6 +18,7 @@ import { LinkedSettings } from "./LinkedSettings";
 import { VoiceSettings } from "./VoiceSettings";
 import { NotificationSettings } from "./NotificationSettings";
 import { SavedSettings } from "./SavedSettings";
+import { BotSettings } from "./BotSettings";
 
 const NAV: { group: string; items: { id: SettingsSection; label: string; icon: LucideIcon }[] }[] = [
   {
@@ -30,6 +31,7 @@ const NAV: { group: string; items: { id: SettingsSection; label: string; icon: L
       { id: "notifications", label: "Notifications", icon: Bell },
       { id: "voice", label: "Voice & video", icon: Mic },
       { id: "linked", label: "Linked accounts", icon: Link2 },
+      { id: "bots", label: "Bots", icon: Bot },
     ],
   },
   {
@@ -203,6 +205,8 @@ function Section({ id }: { id: SettingsSection }) {
       return <VoiceSettings />;
     case "linked":
       return <LinkedSettings />;
+    case "bots":
+      return <BotSettings />;
   }
 }
 

@@ -3,6 +3,7 @@
 
 pub(crate) mod auth;
 mod attachments;
+pub(crate) mod bots;
 mod channels;
 mod embeds;
 mod expressions;
@@ -40,6 +41,7 @@ pub fn router() -> Router<AppState> {
         .merge(gifs::router())
         .merge(search::router())
         .merge(posts::router())
+        .merge(bots::router())
         .merge(reports::router())
         .merge(notifications::router())
         .merge(voice::router())

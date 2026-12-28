@@ -22,10 +22,12 @@ pub struct UserRow {
     pub presence_pref: i64,
     /// The tag they wear, only while it's enabled and they're still a member.
     pub tag: Option<UserTag>,
+    pub bot: bool,
 }
 
 const COLS: &str = "id, email, username, display_name, password_hash, avatar_key, \
-                    status_text, status_emoji, created_at, bio, banner_key, presence_pref";
+                    status_text, status_emoji, created_at, bio, banner_key, presence_pref, \
+                    (SELECT COUNT(*) FROM bots b WHERE b.user_id = users.id) AS bot";
 
 impl UserRow {
     fn from_row(r: &AnyRow) -> Result<Self, sqlx::Error> {
@@ -43,6 +45,7 @@ impl UserRow {
             banner_key: r.try_get("banner_key")?,
             presence_pref: r.try_get("presence_pref")?,
             tag: tag_from_row(r, "")?,
+            bot: r.try_get::<i64, _>("bot")? > 0,
         })
     }
 
@@ -56,6 +59,7 @@ impl UserRow {
             status_emoji: self.status_emoji.clone(),
             deleted: false,
             tag: self.tag.clone(),
+            bot: self.bot,
         }
     }
 
@@ -94,7 +98,8 @@ pub fn public_cols(alias: &str, prefix: &str) -> String {
     .map(|c| format!("{alias}.{c} AS {prefix}{c}"))
     .collect::<Vec<_>>()
     .join(", ");
-    format!("{cols}, {}", tag_cols(alias, prefix))
+    let bot = format!("(SELECT COUNT(*) FROM bots b WHERE b.user_id = {alias}.id) AS {prefix}bot");
+    format!("{cols}, {bot}, {}", tag_cols(alias, prefix))
 }
 
 /// The worn tag of the `users` row called `alias`, as extra columns. All are
@@ -142,6 +147,7 @@ pub fn public_from_row(r: &AnyRow, prefix: &str) -> Result<PublicUser, sqlx::Err
         status_emoji: r.try_get(col("status_emoji").as_str())?,
         deleted: deleted_at.is_some(),
         tag: if deleted_at.is_some() { None } else { tag_from_row(r, prefix)? },
+        bot: r.try_get::<i64, _>(col("bot").as_str())? > 0,
     })
 }
 
@@ -335,7 +341,8 @@ pub async fn insert(db: &Db, u: NewUser<'_>) -> Result<(), sqlx::Error> {
 /// Active (not deleted) user by email; `email` must already be normalised.
 pub async fn find_by_email(db: &Db, email: &str) -> Result<Option<UserRow>, sqlx::Error> {
     let tag = tag_cols("users", "");
-    let q = format!("SELECT {COLS}, {tag} FROM users WHERE email = $1 AND deleted_at IS NULL");
+    let q = format!("SELECT {COLS}, {tag} FROM users WHERE email = $1 AND deleted_at IS NULL \
+         AND id NOT IN (SELECT user_id FROM bots)");
     sqlx::query(&q)
         .bind(email)
         .fetch_optional(&db.pool)

@@ -40,6 +40,8 @@ import { CARD, parseRules, type CardKind } from "../../lib/rules";
 import { useUploads } from "./useUploads";
 import { contextMenuAt } from "../../lib/longPress";
 import { TagLabel } from "./TagLabel";
+import { FollowButton, setFollow } from "./FollowButton";
+import { PostSettings } from "./PostSettings";
 import type { ForumTag, PostState } from "../../lib/types";
 import { SearchDialog } from "./SearchDialog";
 import { ReactionEmoji } from "./ReactionEmoji";
@@ -169,6 +171,9 @@ export function ChatView({ target }: { target: ChatTarget }) {
   const [newPost, setNewPost] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ id: string; at: { x: number; y: number } } | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
+  const [settingsFor, setSettingsFor] = useState<string | null>(null);
+  // Spoiler posts you've chosen to view.
+  const [revealed, setRevealed] = useState<Set<string>>(new Set());
   const [myPins, togglePin] = usePinnedPosts();
   const forumChannel = useLive((s) => (target.guildId && target.forum ? s.guilds[target.guildId]?.channels.find((c) => c.id === dm.id) : undefined));
   const states = forumChannel?.post_states ?? {};
@@ -186,10 +191,12 @@ export function ChatView({ target }: { target: ChatTarget }) {
   const openState = open ? states[open.post.id] : undefined;
   const locked = !!openState?.locked && !target.canModerate;
   const openTitle = open ? titleOf(open.post) : null;
+  const openId = open?.post.id;
   useEffect(() => {
-    useUi.setState({ openPostRow: openTitle === null ? null : { channelId: dm.id, title: openTitle } });
+    useUi.setState({ openPostRow: openTitle === null || !openId ? null : { channelId: dm.id, postId: openId, title: openTitle } });
     return () => useUi.setState({ openPostRow: null });
-  }, [openTitle, dm.id]);
+  }, [openTitle, openId, dm.id]);
+  const hidden = Boolean(open && openState?.spoiler && !revealed.has(open.post.id));
   // The open post takes the side panel's place.
   useEffect(() => {
     useUi.setState({ postOpen: inThread });
@@ -313,6 +320,7 @@ export function ChatView({ target }: { target: ChatTarget }) {
 
   const menuPost = menu && posts.find((p) => p.post.id === menu.id);
   const doomed = deleting && posts.find((p) => p.post.id === deleting);
+  const settled = settingsFor ? posts.find((p) => p.post.id === settingsFor) : undefined;
 
   return (
     <div className="flex min-h-0 flex-1">
@@ -375,11 +383,32 @@ export function ChatView({ target }: { target: ChatTarget }) {
           >
             {!target.forum && channel?.loaded && !channel.hasMore && target.start}
             {status}
-            {inThread && open ? (
+            {inThread && open && hidden ? (
+              <div className="grid min-h-full place-items-center p-6 text-center">
+                <div>
+                  <p className="mb-3 text-muted">This post is marked as a spoiler.</p>
+                  <Button onClick={() => setRevealed((r) => new Set(r).add(open.post.id))}>View post</Button>
+                </div>
+              </div>
+            ) : inThread && open ? (
               // A post reads from the bottom up: its title, the post, then the comments.
               <div className="flex min-h-full flex-col justify-end">
                 <PostTitle post={open.post} target={target} tags={forumChannel?.forum?.tags.filter((t) => forumChannel.post_tags?.[open.post.id]?.includes(t.id)) ?? []} />
-                <MessageList items={threadItems} target={target} onReply={setReplyTo} onMention={setMention} post={open.post} />
+                <MessageList items={threadItems} target={target} onReply={setReplyTo} onMention={setMention} post={open.post}
+                  postActions={
+                    <li className="mx-4 mt-2 flex justify-end gap-2">
+                      <FollowButton guildId={target.guildId} channelId={dm.id} postId={open.post.id} />
+                      <button
+                        type="button"
+                        aria-label="Copy post link"
+                        onClick={() => void copyText(messageLink(target.guildId, dm.id, open.post.id), "the post link")}
+                        className="grid size-8 place-items-center rounded-lg bg-hover text-muted hover:text-fg"
+                      >
+                        <Link2 className="size-4" />
+                      </button>
+                    </li>
+                  }
+                />
               </div>
             ) : (
               <MessageList items={items} target={target} onReply={setReplyTo} onMention={setMention} />
@@ -434,6 +463,20 @@ export function ChatView({ target }: { target: ChatTarget }) {
           )}
         </div>
       )}
+      {settled && (
+        <PostSettings
+          key={settled.post.id}
+          channelId={dm.id}
+          postId={settled.post.id}
+          forumName={forumChannel?.name ?? ""}
+          content={settled.post.content}
+          state={states[settled.post.id]}
+          mine={settled.post.author.id === myId}
+          moderator={!!target.canModerate}
+          onDelete={() => setDeleting(settled.post.id)}
+          onClose={() => setSettingsFor(null)}
+        />
+      )}
       {menu && menuPost && (
         <ContextMenu
           at={menu.at}
@@ -451,10 +494,9 @@ export function ChatView({ target }: { target: ChatTarget }) {
               openThread(menuPost.post);
               setFull(true);
             },
-            onEdit: () => {
-              openThread(menuPost.post);
-              useUi.setState({ editPost: menuPost.post.id });
-            },
+            onEdit: () => setSettingsFor(menuPost.post.id),
+            following: !!forumChannel?.followed_posts?.some((p) => p.id === menuPost.post.id),
+            onFollow: (on) => setFollow(dm.id, menuPost.post.id, on),
             onMyPin: () => togglePin(menuPost.post.id),
             onPatch: (patch) => patchPost(menuPost.post.id, patch),
             onSearch: () => setSearching(true),
@@ -508,6 +550,7 @@ function ConversationStart({ dm }: { dm: DmChannel }) {
 }
 
 function MessageList({
+  postActions,
   items,
   target,
   onReply,
@@ -516,6 +559,8 @@ function MessageList({
 }: {
   /** The forum post these are, so comments on it don't quote it. */
   post?: ChatItem;
+  /** Shown right under the post itself. */
+  postActions?: ReactNode;
   items: ChatItem[];
   target: ChatTarget;
   onReply: (m: ChatItem) => void;
@@ -611,6 +656,7 @@ function MessageList({
               isPost={m.id === post?.id}
               op={post?.author.id === m.author.id}
             />}
+            {m.id === post?.id && postActions}
             {m.id === post?.id && items.length > 1 && <li aria-hidden className="mx-4 mt-3 border-t border-line" />}
           </Fragment>
         );
@@ -853,9 +899,9 @@ function ForumCard({
   const nameStyle = roleNameStyle(useMemberColorRole(target.guildId, post.author.id));
   const plain = (text: string) => plainText(text, users, guild);
   const body = bodyOf(post);
-  const preview = body ? plain(body) : post.attachments?.length ? "Click to see attachment" : "";
+  const preview = state?.spoiler ? "Spoiler" : body ? plain(body) : post.attachments?.length ? "Click to see attachment" : "";
   const last = Math.max(timeOf(post), ...replies.map(timeOf));
-  const picture = gallery ? post.attachments?.find(isShownImage) : undefined;
+  const picture = gallery && !state?.spoiler ? post.attachments?.find(isShownImage) : undefined;
   return (
     <button
       type="button"
@@ -958,6 +1004,8 @@ function postMenu(
     onOpen: () => void;
     onFull: () => void;
     onEdit: () => void;
+    following: boolean;
+    onFollow: (on: boolean) => void;
     onMyPin: () => void;
     onPatch: (patch: Partial<PostState> & { tags?: number[] }) => void;
     onSearch: () => void;
@@ -973,7 +1021,8 @@ function postMenu(
     { kind: "item", label: "Open in Full View", onSelect: o.onFull },
     { kind: "separator" },
   ];
-  if (o.mine && sent) items.push({ kind: "item", label: "Edit Post", onSelect: o.onEdit });
+  if (sent) items.push({ kind: "item", label: o.following ? "Unfollow Post" : "Follow Post", onSelect: () => o.onFollow(!o.following) });
+  if (sent && (o.mine || o.moderator)) items.push({ kind: "item", label: "Edit Post", onSelect: o.onEdit });
   if (o.moderator && sent) items.push({ kind: "item", label: o.state.pinned ? "Unpin Post" : "Pin Post", icon: Pin, onSelect: () => o.onPatch({ pinned: !o.state.pinned }) });
   else items.push({ kind: "item", label: o.myPin ? "Unpin for me" : "Pin for me", icon: Pin, onSelect: o.onMyPin });
   const usable = o.tags.filter((t) => o.moderator || !t.moderated);
@@ -1093,12 +1142,6 @@ function MessageRow({
   const [forwarding, setForwarding] = useState(false);
   const [reminding, setReminding] = useState(false);
   const [reporting, setReporting] = useState(false);
-  const editAsked = useUi((s) => s.editPost === m.id);
-  useEffect(() => {
-    if (!editAsked) return;
-    setEditing(true);
-    useUi.setState({ editPost: null });
-  }, [editAsked]);
   const bookmarked = useSaved((s) => s.bookmarks.some((b) => b.messageId === m.id));
   const pickerBtn = useRef<HTMLButtonElement>(null);
   const me = useMe();

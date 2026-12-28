@@ -82,6 +82,10 @@ async fn open_dm(
         .await?
         .ok_or(AppError::NotFound)?;
 
+    if store::bots::is_bot(&state.db, them).await? {
+        return Err(AppError::BadRequest("Bots can't be messaged directly yet.".into()));
+    }
+
     let id = match store::channels::find_dm_id(&state.db, me, them).await? {
         // An existing conversation always opens, so its history stays readable.
         Some(id) => id,
@@ -349,6 +353,8 @@ async fn send_message(
     // Forum rules: tags on new posts, and slowmode for posts and comments.
     let forum_row = store::guilds::channel(&state.db, id.0).await?;
     let mut tags: Vec<u32> = Vec::new();
+    // The post being commented on, for telling its followers.
+    let mut commented: Option<i64> = None;
     if let Some(settings) = forum_row.as_ref().and_then(|c| c.forum.as_ref()) {
         let comment = reply_to.is_some();
         if !comment {
@@ -363,6 +369,20 @@ async fn send_message(
         if let Some(parent) = reply_to {
             let root = store::posts::root_of(&state.db, parent).await?;
             let mut post = store::posts::state(&state.db, root).await?;
+            commented = Some(root);
+            if post.slowmode > 0 && access.need(Permissions::MANAGE_MESSAGES, "skip slowmode").is_err() {
+                if let Some(last) = store::posts::last_comment_by(&state.db, id.0, root, me).await? {
+                    let next = Snowflake(last).timestamp_ms() + u64::from(post.slowmode) * 1000;
+                    let now = now_ms() as u64;
+                    if next > now {
+                        return Err(AppError::coded(
+                            StatusCode::TOO_MANY_REQUESTS,
+                            "slowmode",
+                            format!("Slowmode is on. You can comment again in {}s.", (next - now).div_ceil(1000)),
+                        ));
+                    }
+                }
+            }
             if post.locked && !access.has(Permissions::MANAGE_MESSAGES) {
                 return Err(AppError::coded(
                     StatusCode::FORBIDDEN,
@@ -406,8 +426,27 @@ async fn send_message(
     };
     if !tags.is_empty() {
         store::guilds::set_post_tags(&state.db, id.0, msg_id, &tags).await?;
-        if let Some(c) = &forum_row {
-            crate::guilds::broadcast(&state, c.guild_id).await?;
+    }
+    if let Some(c) = forum_row.as_ref().filter(|c| c.forum.is_some()) {
+        match commented {
+            // Whoever starts a post follows it.
+            None => {
+                store::posts::set_follow(&state.db, id.0, msg_id, me, true, now_ms() as i64).await?;
+                if tags.is_empty() {
+                    crate::guilds::send_to(&state, c.guild_id, me).await?;
+                } else {
+                    crate::guilds::broadcast(&state, c.guild_id).await?;
+                }
+            }
+            // A quiet post waking up may need to reappear in followers' lists.
+            // Busy ones are already showing, so they're left alone.
+            Some(root) => {
+                let before = store::posts::last_comment(&state.db, root, msg_id).await?.unwrap_or(root);
+                if Snowflake(before).timestamp_ms() + 600_000 < now_ms() as u64 {
+                    let followers = store::posts::followers(&state.db, root).await?;
+                    crate::guilds::send_to_followers(&state, c.guild_id, &followers).await?;
+                }
+            }
         }
     }
     let message = store::messages::get(&state.db, id.0, msg_id, me)
@@ -529,6 +568,8 @@ async fn edit_message(
         .hub
         .dispatch_many(recipients.clone(), &Event::MessageUpdate(event_msg));
     crate::embeds::spawn(state.clone(), id.0, mid.0, auth.user_id, fresh, recipients);
+    // A followed post's title may have changed.
+    refresh_followed(&state, id.0, mid.0).await?;
     Ok(Json(message))
 }
 
@@ -555,7 +596,19 @@ async fn delete_message(
             channel_id: id,
         },
     );
+    refresh_followed(&state, id.0, mid.0).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// If `message` is a followed forum post, redraw its followers' channel lists.
+async fn refresh_followed(state: &AppState, channel: i64, message: i64) -> AppResult<()> {
+    let followers = store::posts::followers(&state.db, message).await?;
+    if !followers.is_empty() {
+        if let Some(c) = store::guilds::channel(&state.db, channel).await? {
+            crate::guilds::send_to_followers(state, c.guild_id, &followers).await?;
+        }
+    }
+    Ok(())
 }
 
 fn not_available() -> AppError {

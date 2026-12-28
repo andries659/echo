@@ -9,6 +9,7 @@ use crate::state::AppState;
 use crate::store::{self, sessions::NewSession};
 use axum::extract::{ConnectInfo, FromRequestParts};
 use axum::http::header::AUTHORIZATION;
+use axum::http::{Method, StatusCode};
 use axum::http::request::Parts;
 use echo_shared::api::{AuthResponse, DeviceInfo};
 use echo_shared::{validate, Snowflake};
@@ -29,6 +30,17 @@ impl FromRequestParts<AppState> for AuthUser {
     type Rejection = AppError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, AppError> {
+        let bot = parts.headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bot "));
+        if let Some(token) = bot {
+            let user_id = bot_user(state, token)
+                .await?
+                .ok_or_else(|| AppError::unauthorized("invalid_token", "Bot token is not valid."))?;
+            if !bot_may(&parts.method, parts.uri.path()) {
+                return Err(AppError::coded(StatusCode::FORBIDDEN, "bots_not_allowed", "Bots can't do that."));
+            }
+            // Bots have no sign-in session; a negative id stands in for one.
+            return Ok(AuthUser { user_id, session_id: -user_id });
+        }
         let token = parts
             .headers
             .get(AUTHORIZATION)
@@ -59,6 +71,46 @@ impl FromRequestParts<AppState> for AuthUser {
             user_id: claims.user_id,
             session_id: claims.session_id,
         })
+    }
+}
+
+/// The bot a token belongs to.
+pub async fn bot_user(state: &AppState, token: &str) -> Result<Option<i64>, AppError> {
+    Ok(store::bots::by_token(&state.db, &tokens::hash_secret(token)).await?)
+}
+
+/// What a bot token may call. Anything not listed is refused, so account
+/// settings, friends, DMs, invitations and bot management stay people-only.
+fn bot_may(method: &Method, path: &str) -> bool {
+    let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+    let read = method == Method::GET;
+    match parts.as_slice() {
+        ["users", "@me"] | ["users", "@me", "guilds"] => read,
+        ["users", "@me", "avatar" | "banner"] => true,
+        ["users", "@me", "guilds", _] => method == Method::DELETE,
+        ["users", id] => read && *id != "@me",
+        ["channels", _, "voice", ..] => false,
+        ["channels", _, ..] => true,
+        ["guilds", _, "join" | "bots", ..] => false,
+        ["guilds", _, ..] => true,
+        ["attachments", ..] => read,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod bot_tests {
+    use super::*;
+
+    #[test]
+    fn bots_reach_community_routes_only() {
+        assert!(bot_may(&Method::POST, "/channels/1/messages"));
+        assert!(bot_may(&Method::GET, "/guilds/1/members"));
+        assert!(!bot_may(&Method::POST, "/users/@me/delete"));
+        assert!(!bot_may(&Method::POST, "/users/@me/bots"));
+        assert!(!bot_may(&Method::POST, "/guilds"));
+        assert!(!bot_may(&Method::POST, "/guilds/1/bots"));
+        assert!(!bot_may(&Method::POST, "/relationships"));
     }
 }
 

@@ -648,6 +648,19 @@ pub async fn post_update(state: State<'_, DesktopState>, req: PostArgs) -> IpcRe
     Ok(manager.update_post(req.channel_id, req.message_id, &req.patch).await?)
 }
 
+#[derive(Deserialize)]
+pub struct FollowArgs {
+    channel_id: Snowflake,
+    message_id: Snowflake,
+    follow: bool,
+}
+
+#[tauri::command]
+pub async fn post_follow(state: State<'_, DesktopState>, req: FollowArgs) -> IpcResult<()> {
+    let manager = state.auth.manager().await;
+    Ok(manager.follow_post(req.channel_id, req.message_id, req.follow).await?)
+}
+
 #[tauri::command]
 pub async fn channel_ack(state: State<'_, DesktopState>, req: MessageRef) -> IpcResult<()> {
     Ok(state
@@ -1146,4 +1159,45 @@ mod upload_bytes_tests {
         assert!(upload_bytes(&InvokeBody::Json(serde_json::json!({ "a": 1 }))).is_none());
         assert!(upload_bytes(&InvokeBody::Json(serde_json::json!([256]))).is_none());
     }
+}
+
+#[tauri::command]
+pub async fn bots_list(state: State<'_, DesktopState>) -> IpcResult<Vec<echo_shared::api::Bot>> {
+    Ok(state.auth.manager().await.bots().await?)
+}
+
+#[derive(Deserialize)]
+pub struct NewBotArgs {
+    username: String,
+}
+
+#[tauri::command]
+pub async fn bot_create(state: State<'_, DesktopState>, req: NewBotArgs) -> IpcResult<echo_shared::api::BotWithToken> {
+    Ok(state.auth.manager().await.create_bot(req.username).await?)
+}
+
+#[derive(Deserialize)]
+pub struct BotArgs {
+    bot_id: Snowflake,
+}
+
+#[tauri::command]
+pub async fn bot_reset_token(state: State<'_, DesktopState>, req: BotArgs) -> IpcResult<echo_shared::api::BotWithToken> {
+    Ok(state.auth.manager().await.reset_bot_token(req.bot_id).await?)
+}
+
+#[tauri::command]
+pub async fn bot_delete(state: State<'_, DesktopState>, req: BotArgs) -> IpcResult<()> {
+    Ok(state.auth.manager().await.delete_bot(req.bot_id).await?)
+}
+
+#[derive(Deserialize)]
+pub struct AddBotArgs {
+    guild_id: Snowflake,
+    bot_id: Snowflake,
+}
+
+#[tauri::command]
+pub async fn bot_add(state: State<'_, DesktopState>, req: AddBotArgs) -> IpcResult<()> {
+    Ok(state.auth.manager().await.add_bot(req.guild_id, req.bot_id).await?)
 }
