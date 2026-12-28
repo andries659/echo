@@ -1240,10 +1240,18 @@ async fn preview_invite(
     Path(code): Path<String>,
 ) -> AppResult<Json<InvitePreview>> {
     let invite = usable(&state, auth.user_id, &code).await?;
-    let guild = store::guilds::invite_guild(&state.db, invite.guild_id.0)
+    let mut guild = store::guilds::invite_guild(&state.db, invite.guild_id.0)
         .await?
         .ok_or(AppError::NotFound)?;
     let member = store::guilds::member(&state.db, guild.id.0, auth.user_id).await?.is_some();
+    // Only a total, and invisible members count as offline.
+    for uid in store::guilds::member_ids(&state.db, guild.id.0).await? {
+        if state.hub.is_online(uid, crate::presence::GRACE)
+            && crate::presence::effective(&state, uid).await? != Presence::Offline
+        {
+            guild.online_count += 1;
+        }
+    }
     Ok(Json(InvitePreview {
         code: invite.code,
         guild,

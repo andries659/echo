@@ -438,13 +438,21 @@ async fn send_message(
                     crate::guilds::broadcast(&state, c.guild_id).await?;
                 }
             }
-            // A quiet post waking up may need to reappear in followers' lists.
-            // Busy ones are already showing, so they're left alone.
+            // Commenting follows the post. A quiet post waking up may also need
+            // to reappear in followers' lists. Busy ones are already showing,
+            // so only someone who has just started following gets a new list.
             Some(root) => {
+                let mut followers = store::posts::followers(&state.db, root).await?;
+                let joined = !followers.contains(&me);
+                if joined {
+                    store::posts::set_follow(&state.db, id.0, root, me, true, now_ms() as i64).await?;
+                    followers.push(me);
+                }
                 let before = store::posts::last_comment(&state.db, root, msg_id).await?.unwrap_or(root);
                 if Snowflake(before).timestamp_ms() + 600_000 < now_ms() as u64 {
-                    let followers = store::posts::followers(&state.db, root).await?;
                     crate::guilds::send_to_followers(&state, c.guild_id, &followers).await?;
+                } else if joined {
+                    crate::guilds::send_to(&state, c.guild_id, me).await?;
                 }
             }
         }

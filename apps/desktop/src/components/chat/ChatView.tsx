@@ -45,6 +45,7 @@ import { PostSettings } from "./PostSettings";
 import type { ForumTag, PostState } from "../../lib/types";
 import { SearchDialog } from "./SearchDialog";
 import { ReactionEmoji } from "./ReactionEmoji";
+import { InviteCards, isInviteLink } from "./InviteCards";
 import { LinkPreviews } from "./LinkPreviews";
 import { ForwardDialog } from "./ForwardDialog";
 import { rememberEmoji } from "../../lib/emoji";
@@ -1349,6 +1350,7 @@ function MessageRow({
           </p>
         )}
         {!editing && !rules && <LinkPreviews text={m.content} />}
+        {!editing && !rules && <InviteCards text={m.content} />}
         {!editing && !!m.attachments?.length && <AttachmentList attachments={m.attachments} />}
         {!editing && m.sticker && (
           <EmojiInfo kind="sticker" item={m.sticker} block>
@@ -1357,7 +1359,8 @@ function MessageRow({
             </div>
           </EmojiInfo>
         )}
-        {!editing && !!m.embeds?.length && <EmbedList embeds={m.embeds} />}
+        {/* An invite has its own card, so it gets no plain web preview. */}
+        {!editing && !!m.embeds?.length && <EmbedList embeds={m.embeds.filter((e) => !isInviteLink(e.url))} />}
         {real && !!m.reactions?.length && (
           <ReactionBar channelId={channelId} messageId={m.id} reactions={m.reactions} canReact={target.canReact} guildId={target.guildId} emojis={m.emojis} />
         )}

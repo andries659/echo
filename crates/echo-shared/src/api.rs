@@ -1362,6 +1362,14 @@ pub struct InviteGuild {
     pub name: String,
     pub icon_url: Option<String>,
     pub member_count: u32,
+    #[serde(default)]
+    pub online_count: u32,
+    #[serde(default)]
+    pub banner_url: Option<String>,
+    #[serde(default)]
+    pub banner_color: Option<u32>,
+    #[serde(default)]
+    pub banner_color2: Option<u32>,
 }
 
 /// `GET /invites/{code}`: what joining would get you. Only usable invites

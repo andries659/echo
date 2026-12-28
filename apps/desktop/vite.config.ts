@@ -18,7 +18,7 @@ export default defineConfig({
     port,
     strictPort: true,
     host: host || false,
-    hmr: host ? { protocol: "ws", host, port: port + 1 } : undefined,
+    hmr: host ? { protocol: "ws", host, port: 1431 } : undefined,
     watch: { ignored: ["**/src-tauri/**"] },
   },
   build: {

@@ -81,7 +81,7 @@ export function GuildNav({
   const manage = has(guild.permissions, "MANAGE_CHANNELS");
   const hideMuted = useSidebar((s) => !!s.hideMuted[guild.id]);
   // Re-evaluate when your notification settings change.
-  useLive((s) => s.notif);
+  const notif = useLive((s) => s.notif);
   const [catMenu, setCatMenu] = useState<{ cat: GuildChannel; at: { x: number; y: number } } | null>(null);
   const owner = isOwner(guild, me?.id);
   const close = () => setOpen(null);
@@ -96,6 +96,12 @@ export function GuildNav({
   const loose = guild.channels.filter((c) => c.kind !== "category" && !c.parent_id && shown(c));
   const categories = guild.channels.filter((c) => c.kind === "category");
   const childrenOf = (id: string) => guild.channels.filter((c) => c.parent_id === id && shown(c));
+  // What stays listed under a collapsed category: the channel you're in, and
+  // any with unread messages or mentions.
+  const staysShown = (c: GuildChannel) => {
+    const badge = channelBadge(c, notif);
+    return c.id === hereId || badge.unread || badge.pings > 0;
+  };
   const bannerSrc = mediaSrc(guild.banner_url);
   const gradient = bannerGradient(guild.banner_color, guild.banner_color2);
   const needle = query?.trim().toLowerCase() ?? "";
@@ -262,8 +268,7 @@ export function GuildNav({
                     )}
                   </div>
                   {!shut && <ul className="flex flex-col gap-[var(--row-gap)]">{kids.map(row)}</ul>}
-                  {/* Collapsed categories still show the open channel, like most chat apps. */}
-                  {shut && <ul>{kids.filter((c) => c.id === hereId).map(row)}</ul>}
+                  {shut && <ul className="flex flex-col gap-[var(--row-gap)]">{kids.filter(staysShown).map(row)}</ul>}
                 </section>
               );
             })}

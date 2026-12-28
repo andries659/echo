@@ -1371,6 +1371,11 @@ pub async fn invite_guild(db: &Db, guild: i64) -> Result<Option<InviteGuild>, sq
         name: g.name,
         icon_url: g.icon_key.as_deref().map(crate::media::url),
         member_count: member_count(db, guild).await?,
+        // Needs to know who's connected, so the route fills it in.
+        online_count: 0,
+        banner_url: g.banner_key.as_deref().map(crate::media::url),
+        banner_color: g.banner_color,
+        banner_color2: g.banner_color2,
     }))
 }
 

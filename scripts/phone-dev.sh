@@ -15,4 +15,4 @@ for p in "$PORT" 1430 1431; do adb reverse "tcp:$p" "tcp:$p" || fail "adb revers
 echo "In the phone app, set the server address to  http://127.0.0.1:$PORT  (start scripts/server.sh on this PC)."
 cd "$APP"
 say "Starting the app on your phone (the first build takes several minutes; Ctrl+C stops it)"
-exec npm run tauri android dev
+exec npm run tauri android dev -- --host 127.0.0.1

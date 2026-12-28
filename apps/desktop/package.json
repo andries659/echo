@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "dev:android": "ECHO_DEV_PORT=1430 vite",
+    "dev:android": "vite --port 1430",
+    "android:usb": "adb reverse tcp:1430 tcp:1430 && adb reverse tcp:1431 tcp:1431 && adb reverse tcp:8787 tcp:8787 && tauri android dev --host 127.0.0.1",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b --noEmit",
     "tauri": "tauri"

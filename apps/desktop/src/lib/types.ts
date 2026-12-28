@@ -561,7 +561,16 @@ export interface Invite {
 
 export interface InvitePreview {
   code: string;
-  guild: { id: string; name: string; icon_url: string | null; member_count: number };
+  guild: {
+    id: string;
+    name: string;
+    icon_url: string | null;
+    member_count: number;
+    online_count?: number;
+    banner_url?: string | null;
+    banner_color?: number | null;
+    banner_color2?: number | null;
+  };
   inviter: PublicUser | null;
   expires_at: number | null;
   member: boolean;
