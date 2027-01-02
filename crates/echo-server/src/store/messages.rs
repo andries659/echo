@@ -53,6 +53,8 @@ fn from_row(r: &AnyRow) -> Result<Message, sqlx::Error> {
         embeds: Vec::new(),
         sticker: None,
         emojis: Vec::new(),
+        buttons: Vec::new(),
+        rich_embeds: Vec::new(),
         id: Snowflake(r.try_get("id")?),
         channel_id: Snowflake(r.try_get("channel_id")?),
         author: public_from_row(r, "u_")?,
@@ -153,6 +155,26 @@ pub async fn hydrate(db: &Db, msgs: &mut [Message], viewer: i64) -> Result<(), s
     let mut by_id: HashMap<i64, usize> = HashMap::new();
     for (i, m) in msgs.iter().enumerate() {
         by_id.insert(m.id.0, i);
+    }
+    let rows = sqlx::query(&format!(
+        "SELECT message_id, embeds FROM message_rich_embeds WHERE message_id IN ({ids})"
+    ))
+    .fetch_all(&db.pool)
+    .await?;
+    for r in &rows {
+        if let Some(&i) = by_id.get(&r.try_get::<i64, _>("message_id")?) {
+            msgs[i].rich_embeds = serde_json::from_str(&r.try_get::<String, _>("embeds")?).unwrap_or_default();
+        }
+    }
+    let rows = sqlx::query(&format!(
+        "SELECT message_id, buttons FROM message_buttons WHERE message_id IN ({ids})"
+    ))
+    .fetch_all(&db.pool)
+    .await?;
+    for r in &rows {
+        if let Some(&i) = by_id.get(&r.try_get::<i64, _>("message_id")?) {
+            msgs[i].buttons = serde_json::from_str(&r.try_get::<String, _>("buttons")?).unwrap_or_default();
+        }
     }
     let rows = sqlx::query(&format!(
         "SELECT message_id, kind, target_id FROM message_mentions WHERE message_id IN ({ids})"

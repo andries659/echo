@@ -85,7 +85,9 @@ fn bot_may(method: &Method, path: &str) -> bool {
     let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
     let read = method == Method::GET;
     match parts.as_slice() {
-        ["users", "@me"] | ["users", "@me", "guilds"] => read,
+        ["users", "@me"] => read || method == Method::PATCH,
+        ["users", "@me", "guilds"] => read,
+        ["users", "@me", "presence" | "commands"] => method == Method::PUT,
         ["users", "@me", "avatar" | "banner"] => true,
         ["users", "@me", "guilds", _] => method == Method::DELETE,
         ["users", id] => read && *id != "@me",

@@ -42,7 +42,9 @@ import { contextMenuAt } from "../../lib/longPress";
 import { TagLabel } from "./TagLabel";
 import { FollowButton, setFollow } from "./FollowButton";
 import { PostSettings } from "./PostSettings";
-import type { ForumTag, PostState } from "../../lib/types";
+import { MessageButtons } from "./MessageButtons";
+import { RichEmbeds, filesInEmbeds } from "./RichEmbeds";
+import type { ChannelCommand, ForumTag, PostState } from "../../lib/types";
 import { SearchDialog } from "./SearchDialog";
 import { ReactionEmoji } from "./ReactionEmoji";
 import { InviteCards, isInviteLink } from "./InviteCards";
@@ -1351,7 +1353,10 @@ function MessageRow({
         )}
         {!editing && !rules && <LinkPreviews text={m.content} />}
         {!editing && !rules && <InviteCards text={m.content} />}
-        {!editing && !!m.attachments?.length && <AttachmentList attachments={m.attachments} />}
+        {!editing && !!m.rich_embeds?.length && (
+          <RichEmbeds embeds={m.rich_embeds} files={m.attachments ?? []} guildId={target.guildId} emojis={m.emojis} />
+        )}
+        {!editing && !!m.attachments?.length && <AttachmentList attachments={m.attachments.filter((a) => !filesInEmbeds(m.rich_embeds, m.attachments!).has(a.id))} />}
         {!editing && m.sticker && (
           <EmojiInfo kind="sticker" item={m.sticker} block>
             <div className="mt-1 size-36">
@@ -1361,6 +1366,7 @@ function MessageRow({
         )}
         {/* An invite has its own card, so it gets no plain web preview. */}
         {!editing && !!m.embeds?.length && <EmbedList embeds={m.embeds.filter((e) => !isInviteLink(e.url))} />}
+        {real && !!m.buttons?.length && <MessageButtons channelId={channelId} messageId={m.id} buttons={m.buttons} />}
         {real && !!m.reactions?.length && (
           <ReactionBar channelId={channelId} messageId={m.id} reactions={m.reactions} canReact={target.canReact} guildId={target.guildId} emojis={m.emojis} />
         )}
@@ -1883,9 +1889,29 @@ function Composer({
     return [...mine, ...uni].slice(0, 8);
   }, [sq, guildEmoji, emojiData, emojiFrom]);
   const emojiMode = emojiOptions.length > 0;
-  const open = options.length > 0 || emojiMode;
+
+  // `/` at the start of the box lists the commands of the bots here.
+  const [commands, setCommands] = useState<ChannelCommand[]>([]);
+  const chosen = useRef<ChannelCommand | null>(null);
+  const slashing = Boolean(dm.guildId) && text.startsWith("/");
+  useEffect(() => {
+    setCommands([]);
+    if (!slashing) return;
+    let live = true;
+    void api.channelCommands(dm.id).then(
+      (list) => live && setCommands(list),
+      (e) => toast.error(e instanceof Error ? e.message : String(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [slashing, dm.id]);
+  const typedName = dismissed ? undefined : /^\/([a-z0-9_-]*)$/.exec(text)?.[1];
+  const commandOptions = typedName === undefined ? [] : commands.filter((c) => c.command.name.startsWith(typedName)).slice(0, 8);
+  const commandMode = commandOptions.length > 0;
+  const open = options.length > 0 || emojiMode || commandMode;
   useBackHandler(open, () => setDismissed(true));
-  const count = emojiMode ? emojiOptions.length : options.length;
+  const count = commandMode ? commandOptions.length : emojiMode ? emojiOptions.length : options.length;
   const shown = Math.min(active, Math.max(count - 1, 0));
 
   const insertAtCaret = (insert: string, replaceFrom?: number) => {
@@ -1916,6 +1942,14 @@ function Composer({
     pendingCaret.current = pos;
   };
 
+  const pickCommand = (c: ChannelCommand) => {
+    chosen.current = c;
+    const next = `/${c.command.name} `;
+    setText(next);
+    setCaret(next.length);
+    pendingCaret.current = next.length;
+  };
+
   useEffect(() => {
     if (!mention) return;
     const c = pool.find((x) => x.token === `<@${mention}>`);
@@ -1934,6 +1968,29 @@ function Composer({
   const send = () => {
     const trimmed = text.trim();
     if ((!trimmed && uploads.ready.length === 0) || over || uploads.uploading) return;
+    // A known command goes to its bot; any other "/…" is an ordinary message.
+    const slash = dm.guildId && uploads.ready.length === 0 ? /^\/([a-z0-9_-]+)(?:\s+([\s\S]*))?$/.exec(trimmed) : null;
+    const command =
+      slash &&
+      (chosen.current?.command.name === slash[1] && commands.some((c) => c.bot.id === chosen.current?.bot.id)
+        ? chosen.current
+        : commands.find((c) => c.command.name === slash[1]));
+    if (slash && command) {
+      const rest = slash[2] ?? "";
+      const args = tokenizeEmoji(tokenize(rest, withTyped(rest, picks.current, pool)), guildEmoji);
+      void api
+        .useCommand(dm.id, { bot_id: command.bot.id, name: command.command.name, args, reply_to: (replyTo ?? replyToFallback)?.id })
+        .then(
+          () => {
+            picks.current = [];
+            drafts.delete(draftKey);
+            setText("");
+            onCancelReply();
+          },
+          (e) => toast.error(e instanceof Error ? e.message : String(e)),
+        );
+      return;
+    }
     let content = trimmed ? tokenize(trimmed, withTyped(trimmed, picks.current, pool)) : "";
     content = tokenizeEmoji(content, guildEmoji);
     if (emojiData) content = expandShortcodes(content, emojiData);
@@ -1984,12 +2041,32 @@ function Composer({
       {open && (
         <ul
           role="listbox"
-          aria-label={emojiMode ? "Emoji" : q?.trigger === "#" ? "Channels" : "People and roles"}
+          aria-label={commandMode ? "Commands" : emojiMode ? "Emoji" : q?.trigger === "#" ? "Channels" : "People and roles"}
           className={clsx(
             "pop-in absolute bottom-full z-20 mb-1 max-h-64 overflow-y-auto rounded-xl bg-raised p-1 shadow-xl ring-1 ring-line",
             coarse ? "inset-x-2" : "inset-x-4",
           )}
         >
+          {commandMode &&
+            commandOptions.map((c, i) => (
+              <li key={`${c.bot.id}:${c.command.name}`} role="option" aria-selected={i === shown}>
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.preventDefault()}
+                  onClick={() => pickCommand(c)}
+                  onMouseEnter={() => setActive(i)}
+                  className={clsx("flex w-full items-center gap-3 rounded-lg px-2.5 py-1.5 text-left", i === shown ? "bg-hover" : "hover:bg-hover/60")}
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-medium">
+                      /{c.command.name} {c.command.hint && <span className="font-normal text-faint">{c.command.hint}</span>}
+                    </span>
+                    <span className="block truncate text-xs text-muted">{c.command.description}</span>
+                  </span>
+                  <span className="shrink-0 text-xs text-faint">{nameOf(c.bot)}</span>
+                </button>
+              </li>
+            ))}
           {emojiMode &&
             emojiOptions.map((o, i) => (
               <li key={o.key} role="option" aria-selected={i === shown}>
@@ -2011,7 +2088,7 @@ function Composer({
                 </button>
               </li>
             ))}
-          {!emojiMode && options.map((c, i) => (
+          {!emojiMode && !commandMode && options.map((c, i) => (
             <li key={c.token} role="option" aria-selected={i === shown}>
               <button
                 type="button"
@@ -2151,7 +2228,8 @@ function Composer({
               }
               if (e.key === "Enter" || e.key === "Tab") {
                 e.preventDefault();
-                if (emojiMode) pickEmojiOption(emojiOptions[shown]);
+                if (commandMode) pickCommand(commandOptions[shown]);
+                else if (emojiMode) pickEmojiOption(emojiOptions[shown]);
                 else pick(options[shown]);
                 return;
               }

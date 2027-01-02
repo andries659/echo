@@ -1,19 +1,22 @@
 //! Making and managing your bots. Adding one to a community is in `guilds`.
 
 use axum::{
+    body::Bytes,
     extract::{Path, State},
     http::StatusCode,
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
     Json, Router,
 };
 use echo_shared::{
-    api::{Bot, BotWithToken, CreateBotRequest},
+    api::{Bot, BotCommand, BotWithToken, CreateBotRequest, SelfUser, SetPresenceRequest, UpdateProfileRequest},
     validate, Snowflake,
 };
 
 use crate::{
     auth::{tokens, AuthUser},
     error::{AppError, AppResult},
+    media::Kind,
+    routes::users,
     state::AppState,
     store,
 };
@@ -25,6 +28,73 @@ pub fn router() -> Router<AppState> {
         .route("/users/@me/bots", get(list).post(create))
         .route("/users/@me/bots/{id}", delete(remove))
         .route("/users/@me/bots/{id}/token", post(reset_token))
+        .route("/users/@me/bots/{id}/profile", get(profile).patch(update_profile))
+        .route("/users/@me/bots/{id}/presence", put(set_presence))
+        .route("/users/@me/bots/{id}/commands", get(commands))
+}
+
+async fn commands(State(state): State<AppState>, auth: AuthUser, Path(id): Path<Snowflake>) -> AppResult<Json<Vec<BotCommand>>> {
+    owned(&state, auth.user_id, id.0).await?;
+    Ok(Json(store::interactions::commands_of(&state.db, id.0).await?))
+}
+
+/// Mounted with the larger upload limit, like people's own pictures.
+pub fn upload_router() -> Router<AppState> {
+    Router::new()
+        .route("/users/@me/bots/{id}/avatar", put(set_avatar).delete(clear_avatar))
+        .route("/users/@me/bots/{id}/banner", put(set_banner).delete(clear_banner))
+}
+
+/// Act as one of your own bots on the ordinary profile handlers.
+async fn as_bot(state: &AppState, owner: i64, id: i64) -> AppResult<AuthUser> {
+    owned(state, owner, id).await?;
+    Ok(AuthUser { user_id: id, session_id: -id })
+}
+
+async fn profile(State(state): State<AppState>, auth: AuthUser, Path(id): Path<Snowflake>) -> AppResult<Json<SelfUser>> {
+    owned(&state, auth.user_id, id.0).await?;
+    let user = store::users::find_by_id(&state.db, id.0).await?.ok_or(AppError::NotFound)?;
+    Ok(Json(user.to_self_user()))
+}
+
+async fn update_profile(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<Snowflake>,
+    Json(req): Json<UpdateProfileRequest>,
+) -> AppResult<Json<SelfUser>> {
+    let bot = as_bot(&state, auth.user_id, id.0).await?;
+    users::update_me(State(state), bot, Json(req)).await
+}
+
+async fn set_presence(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<Snowflake>,
+    Json(req): Json<SetPresenceRequest>,
+) -> AppResult<Json<SelfUser>> {
+    let bot = as_bot(&state, auth.user_id, id.0).await?;
+    users::set_presence(State(state), bot, Json(req)).await
+}
+
+async fn set_avatar(State(state): State<AppState>, auth: AuthUser, Path(id): Path<Snowflake>, body: Bytes) -> AppResult<Json<SelfUser>> {
+    let bot = as_bot(&state, auth.user_id, id.0).await?;
+    users::set_media(State(state), bot, body, Kind::Avatar).await
+}
+
+async fn set_banner(State(state): State<AppState>, auth: AuthUser, Path(id): Path<Snowflake>, body: Bytes) -> AppResult<Json<SelfUser>> {
+    let bot = as_bot(&state, auth.user_id, id.0).await?;
+    users::set_media(State(state), bot, body, Kind::Banner).await
+}
+
+async fn clear_avatar(State(state): State<AppState>, auth: AuthUser, Path(id): Path<Snowflake>) -> AppResult<Json<SelfUser>> {
+    let bot = as_bot(&state, auth.user_id, id.0).await?;
+    users::clear_media(State(state), bot, Kind::Avatar).await
+}
+
+async fn clear_banner(State(state): State<AppState>, auth: AuthUser, Path(id): Path<Snowflake>) -> AppResult<Json<SelfUser>> {
+    let bot = as_bot(&state, auth.user_id, id.0).await?;
+    users::clear_media(State(state), bot, Kind::Banner).await
 }
 
 /// `bot.<id>.<256 random bits>`.

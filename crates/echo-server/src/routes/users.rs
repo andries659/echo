@@ -50,7 +50,7 @@ pub fn upload_router() -> Router<AppState> {
         )
 }
 
-async fn set_media(
+pub(crate) async fn set_media(
     State(state): State<AppState>,
     auth: AuthUser,
     body: Bytes,
@@ -71,7 +71,7 @@ async fn set_media(
     replace_media(&state, auth.user_id, kind, Some(&key)).await
 }
 
-async fn clear_media(
+pub(crate) async fn clear_media(
     State(state): State<AppState>,
     auth: AuthUser,
     kind: media::Kind,
@@ -158,7 +158,7 @@ async fn update_privacy(
 /// Choose online, idle, do not disturb or invisible. Applies to every device;
 /// your other devices hear about it as a `SelfUpdate`, and your friends as a
 /// `PresenceUpdate` (invisible looks like going offline to them).
-async fn set_presence(
+pub(crate) async fn set_presence(
     State(state): State<AppState>,
     auth: AuthUser,
     Json(req): Json<SetPresenceRequest>,
@@ -270,7 +270,7 @@ async fn me(State(state): State<AppState>, auth: AuthUser) -> AppResult<Json<Sel
     Ok(Json(user.to_self_user()))
 }
 
-async fn update_me(
+pub(crate) async fn update_me(
     State(state): State<AppState>,
     auth: AuthUser,
     Json(req): Json<UpdateProfileRequest>,

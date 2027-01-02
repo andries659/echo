@@ -312,8 +312,8 @@ async fn send_message(
             }
         },
     };
-    // A message made only of files or a sticker needs no text.
-    let content = if (files.is_empty() && sticker.is_none()) || !req.content.trim().is_empty() {
+    // A message made only of files, a sticker or embeds needs no text.
+    let content = if (files.is_empty() && sticker.is_none() && req.embeds.is_empty()) || !req.content.trim().is_empty() {
         usable_emoji_only(&state, me, validate::message_content(&req.content)?).await?
     } else {
         String::new()
@@ -350,6 +350,18 @@ async fn send_message(
         },
         None => None,
     };
+    if !req.embeds.is_empty() {
+        if !store::bots::is_bot(&state.db, me).await? {
+            return Err(AppError::BadRequest("Only bots can send embeds.".into()));
+        }
+        super::interactions::check_embeds(&req.embeds)?;
+    }
+    if !req.buttons.is_empty() {
+        if !store::bots::is_bot(&state.db, me).await? {
+            return Err(AppError::BadRequest("Only bots can add buttons.".into()));
+        }
+        super::interactions::check_buttons(&req.buttons)?;
+    }
     // Forum rules: tags on new posts, and slowmode for posts and comments.
     let forum_row = store::guilds::channel(&state.db, id.0).await?;
     let mut tags: Vec<u32> = Vec::new();
@@ -424,6 +436,12 @@ async fn send_message(
     else {
         return Err(not_available());
     };
+    if !req.embeds.is_empty() {
+        store::interactions::set_embeds(&state.db, msg_id, &req.embeds).await?;
+    }
+    if !req.buttons.is_empty() {
+        store::interactions::set_buttons(&state.db, msg_id, &req.buttons).await?;
+    }
     if !tags.is_empty() {
         store::guilds::set_post_tags(&state.db, id.0, msg_id, &tags).await?;
     }
@@ -555,9 +573,38 @@ async fn edit_message(
     Json(req): Json<EditMessageRequest>,
 ) -> AppResult<Json<Message>> {
     let access = access(&state, id.0, auth.user_id).await?;
-    let content = usable_emoji_only(&state, auth.user_id, validate::message_content(&req.content)?).await?;
+    if let Some(embeds) = &req.embeds {
+        if !store::bots::is_bot(&state.db, auth.user_id).await? {
+            return Err(AppError::BadRequest("Only bots can send embeds.".into()));
+        }
+        super::interactions::check_embeds(embeds)?;
+    }
+    // Text may be left empty while embeds remain.
+    let has_embeds = match &req.embeds {
+        Some(embeds) => !embeds.is_empty(),
+        None => store::messages::get(&state.db, id.0, mid.0, auth.user_id)
+            .await?
+            .is_some_and(|m| !m.rich_embeds.is_empty()),
+    };
+    let content = if has_embeds && req.content.trim().is_empty() {
+        String::new()
+    } else {
+        usable_emoji_only(&state, auth.user_id, validate::message_content(&req.content)?).await?
+    };
+    if let Some(buttons) = &req.buttons {
+        if !store::bots::is_bot(&state.db, auth.user_id).await? {
+            return Err(AppError::BadRequest("Only bots can add buttons.".into()));
+        }
+        super::interactions::check_buttons(buttons)?;
+    }
     if !store::messages::edit(&state.db, id.0, mid.0, auth.user_id, &content, now_ms()).await? {
         return Err(not_yours_or_missing(&state, id.0, mid.0).await);
+    }
+    if let Some(embeds) = &req.embeds {
+        store::interactions::set_embeds(&state.db, mid.0, embeds).await?;
+    }
+    if let Some(buttons) = &req.buttons {
+        store::interactions::set_buttons(&state.db, mid.0, buttons).await?;
     }
     // An edit changes who the text mentions, but never notifies anyone again.
     let pings = resolve_mentions(&state, &access, id.0, auth.user_id, &content).await?;

@@ -249,6 +249,8 @@ impl SessionManager {
         tags: Vec<u32>,
     ) -> Result<Message, ClientError> {
         let req = SendMessageRequest {
+            buttons: Vec::new(),
+            embeds: Vec::new(),
             tags,
             content: content.into(),
             reply_to,
@@ -271,6 +273,8 @@ impl SessionManager {
         content: &str,
     ) -> Result<Message, ClientError> {
         let req = EditMessageRequest {
+            buttons: None,
+            embeds: None,
             content: content.into(),
         };
         self.authed_json(
@@ -352,24 +356,17 @@ impl SessionManager {
             .await
     }
 
-    pub async fn bots(&self) -> Result<Vec<Bot>, ClientError> {
-        self.authed_json(Method::GET, "users/@me/bots", None::<&()>).await
+    pub async fn channel_commands(&self, channel: Snowflake) -> Result<Vec<ChannelCommand>, ClientError> {
+        self.authed_json(Method::GET, &format!("channels/{channel}/commands"), None::<&()>).await
     }
 
-    pub async fn create_bot(&self, username: String) -> Result<BotWithToken, ClientError> {
-        self.authed_json(Method::POST, "users/@me/bots", Some(&CreateBotRequest { username })).await
+    pub async fn use_command(&self, channel: Snowflake, req: &CommandRequest) -> Result<(), ClientError> {
+        self.authed_empty(Method::POST, &format!("channels/{channel}/interactions"), Some(req)).await
     }
 
-    pub async fn reset_bot_token(&self, bot: Snowflake) -> Result<BotWithToken, ClientError> {
-        self.authed_json(Method::POST, &format!("users/@me/bots/{bot}/token"), None::<&()>).await
-    }
-
-    pub async fn delete_bot(&self, bot: Snowflake) -> Result<(), ClientError> {
-        self.authed_empty(Method::DELETE, &format!("users/@me/bots/{bot}"), None::<&()>).await
-    }
-
-    pub async fn add_bot(&self, guild: Snowflake, bot_id: Snowflake) -> Result<(), ClientError> {
-        self.authed_empty(Method::POST, &format!("guilds/{guild}/bots"), Some(&AddBotRequest { bot_id })).await
+    pub async fn press_button(&self, channel: Snowflake, message: Snowflake, button: &str) -> Result<(), ClientError> {
+        let button = echo_shared::pct::encode(button);
+        self.authed_empty(Method::POST, &format!("channels/{channel}/messages/{message}/buttons/{button}"), None::<&()>).await
     }
 
     pub async fn follow_post(

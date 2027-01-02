@@ -8,6 +8,7 @@
 pub mod channels;
 pub mod attachments;
 pub mod bots;
+pub mod interactions;
 pub mod embeds;
 pub mod expressions;
 pub mod guilds;

@@ -1162,42 +1162,29 @@ mod upload_bytes_tests {
 }
 
 #[tauri::command]
-pub async fn bots_list(state: State<'_, DesktopState>) -> IpcResult<Vec<echo_shared::api::Bot>> {
-    Ok(state.auth.manager().await.bots().await?)
+pub async fn channel_commands(state: State<'_, DesktopState>, req: ChannelArgs) -> IpcResult<Vec<echo_shared::api::ChannelCommand>> {
+    Ok(state.auth.manager().await.channel_commands(req.channel_id).await?)
 }
 
 #[derive(Deserialize)]
-pub struct NewBotArgs {
-    username: String,
+pub struct UseCommandArgs {
+    channel_id: Snowflake,
+    command: echo_shared::api::CommandRequest,
 }
 
 #[tauri::command]
-pub async fn bot_create(state: State<'_, DesktopState>, req: NewBotArgs) -> IpcResult<echo_shared::api::BotWithToken> {
-    Ok(state.auth.manager().await.create_bot(req.username).await?)
+pub async fn command_use(state: State<'_, DesktopState>, req: UseCommandArgs) -> IpcResult<()> {
+    Ok(state.auth.manager().await.use_command(req.channel_id, &req.command).await?)
 }
 
 #[derive(Deserialize)]
-pub struct BotArgs {
-    bot_id: Snowflake,
+pub struct PressArgs {
+    channel_id: Snowflake,
+    message_id: Snowflake,
+    button_id: String,
 }
 
 #[tauri::command]
-pub async fn bot_reset_token(state: State<'_, DesktopState>, req: BotArgs) -> IpcResult<echo_shared::api::BotWithToken> {
-    Ok(state.auth.manager().await.reset_bot_token(req.bot_id).await?)
-}
-
-#[tauri::command]
-pub async fn bot_delete(state: State<'_, DesktopState>, req: BotArgs) -> IpcResult<()> {
-    Ok(state.auth.manager().await.delete_bot(req.bot_id).await?)
-}
-
-#[derive(Deserialize)]
-pub struct AddBotArgs {
-    guild_id: Snowflake,
-    bot_id: Snowflake,
-}
-
-#[tauri::command]
-pub async fn bot_add(state: State<'_, DesktopState>, req: AddBotArgs) -> IpcResult<()> {
-    Ok(state.auth.manager().await.add_bot(req.guild_id, req.bot_id).await?)
+pub async fn button_press(state: State<'_, DesktopState>, req: PressArgs) -> IpcResult<()> {
+    Ok(state.auth.manager().await.press_button(req.channel_id, req.message_id, &req.button_id).await?)
 }

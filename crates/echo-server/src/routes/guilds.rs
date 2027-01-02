@@ -21,7 +21,7 @@ use axum::http::{header, StatusCode};
 use axum::response::{Html, IntoResponse};
 use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
-use echo_shared::api::{AddBotRequest, 
+use echo_shared::api::{AddBotRequest,
     Presence, ServerCard, GUILD_DESCRIPTION_MAX, GUILD_TRAITS_MAX, GUILD_TRAIT_LEN_MAX,
     ChannelKind, ChannelPosition, CreateChannelRequest, CreateGuildRequest, CreateGuildTagRequest,
     CreateInviteRequest, CreateRoleRequest, EquipTagRequest, Guild, GuildBan, GuildBannerColorsRequest,

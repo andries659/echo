@@ -166,12 +166,6 @@ export interface PublicUser {
   bot?: boolean;
 }
 
-export interface Bot {
-  id: string;
-  username: string;
-  created_at: number;
-}
-
 export type RelationshipKind = "friend" | "outgoing" | "incoming" | "blocked";
 
 export interface Relationship {
@@ -200,7 +194,34 @@ export interface DmChannel {
   mention_count?: number;
 }
 
+export interface Button {
+  id: string;
+  label: string;
+  style?: "primary" | "secondary" | "success" | "danger";
+  disabled?: boolean;
+}
+
+export interface RichEmbed {
+  author?: string;
+  title?: string;
+  url?: string;
+  description?: string;
+  color?: number;
+  fields?: { name: string; value: string; inline?: boolean }[];
+  /** "attachment://name.png" */
+  image?: string;
+  thumbnail?: string;
+  footer?: string;
+}
+
+export interface ChannelCommand {
+  bot: PublicUser;
+  command: { name: string; description: string; hint?: string };
+}
+
 export interface Message {
+  buttons?: Button[];
+  rich_embeds?: RichEmbed[];
   id: string;
   channel_id: string;
   author: PublicUser;

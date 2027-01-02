@@ -1,4 +1,5 @@
-// A tiny ECHO bot: answers "!ping" with "Pong!". Needs Node 22 or newer.
+// A tiny ECHO bot: "!ping", a "/ping" command and two buttons.
+// Needs Node 22, or Node 20 with --experimental-websocket.
 //
 //   ECHO_TOKEN=bot.… ECHO_URL=http://127.0.0.1:8787 node examples/ping-bot.mjs
 
@@ -9,13 +10,35 @@ if (!TOKEN) {
   process.exit(1);
 }
 
-async function send(channelId, content, replyTo) {
-  const res = await fetch(`${URL_BASE}/channels/${channelId}/messages`, {
-    method: "POST",
+if (typeof WebSocket === "undefined") {
+  console.error("This Node has no WebSocket. Run it as: node --experimental-websocket examples/ping-bot.mjs");
+  process.exit(1);
+}
+
+async function call(method, path, body) {
+  const res = await fetch(`${URL_BASE}${path}`, {
+    method,
     headers: { Authorization: `Bot ${TOKEN}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ content, reply_to: replyTo }),
+    body: JSON.stringify(body),
   });
-  if (!res.ok) console.error("send failed:", res.status, await res.text());
+  if (!res.ok) console.error(`${method} ${path} failed:`, res.status, await res.text());
+}
+
+const send = (channelId, content, replyTo, buttons) =>
+  call("POST", `/channels/${channelId}/messages`, { content, reply_to: replyTo, buttons });
+
+function interaction(i) {
+  if (i.kind === "command" && i.name === "ping") {
+    void send(i.channel_id, `Pong, <@${i.user.id}>! ${i.args}`, i.reply_to, [
+      { id: "again", label: "Ping again", style: "success" },
+      { id: "close", label: "Close", style: "danger" },
+    ]);
+  } else if (i.kind === "button") {
+    const content = i.button_id === "again" ? `Pong again, <@${i.user.id}>!` : "Closed.";
+    // Editing replaces the buttons; an empty list removes them.
+    const buttons = i.button_id === "close" ? [] : undefined;
+    void call("PATCH", `/channels/${i.channel_id}/messages/${i.message_id}`, { content, buttons });
+  }
 }
 
 let me = null;
@@ -32,7 +55,10 @@ function connect() {
       frame("identify", { access_token: TOKEN });
     } else if (op === "ready") {
       me = d.user.id;
+      void call("PUT", "/users/@me/commands", [{ name: "ping", description: "Check the bot is awake", hint: "[anything]" }]);
       console.log(`Signed in as ${d.user.username}, in ${d.guilds.length} communities.`);
+    } else if (op === "dispatch" && d.event.t === "interaction_create") {
+      interaction(d.event.d);
     } else if (op === "dispatch" && d.event.t === "message_create") {
       const message = d.event.d;
       // Never answer yourself, or two bots can loop forever.

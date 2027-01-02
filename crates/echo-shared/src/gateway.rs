@@ -115,6 +115,8 @@ pub struct Dispatch {
 #[serde(tag = "t", content = "d", rename_all = "snake_case")]
 pub enum Event {
     MessageCreate(Message),
+    /// To a bot only: someone used its command or button.
+    InteractionCreate(crate::api::Interaction),
     MessageUpdate(Message),
     MessageDelete {
         id: Snowflake,

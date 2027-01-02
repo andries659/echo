@@ -536,6 +536,127 @@ pub struct Message {
     /// show for readers who aren't in the community the emoji came from.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub emojis: Vec<GuildEmoji>,
+    /// Cards written by a bot. `embeds` above are link previews.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rich_embeds: Vec<RichEmbed>,
+    /// Buttons under a bot's message.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub buttons: Vec<Button>,
+}
+
+pub const RICH_EMBEDS_PER_MESSAGE_MAX: usize = 4;
+pub const RICH_EMBED_FIELDS_MAX: usize = 25;
+/// Characters across every embed on one message.
+pub const RICH_EMBED_TEXT_MAX: usize = 6000;
+
+/// A card in a bot's message.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RichEmbed {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Where the title links to (`http` or `https`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// The side bar, as `0xRRGGBB`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<EmbedField>,
+    /// `attachment://name.png`: a picture sent with the same message. Outside
+    /// addresses aren't allowed, so readers never contact other sites.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumbnail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footer: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EmbedField {
+    pub name: String,
+    pub value: String,
+    #[serde(default)]
+    pub inline: bool,
+}
+
+pub const BUTTONS_PER_MESSAGE_MAX: usize = 5;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Button {
+    /// Chosen by the bot and sent back when pressed.
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub style: ButtonStyle,
+    #[serde(default)]
+    pub disabled: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ButtonStyle {
+    Primary,
+    #[default]
+    Secondary,
+    Success,
+    Danger,
+}
+
+/// A slash command a bot offers. `PUT /users/@me/commands` takes a list.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BotCommand {
+    pub name: String,
+    pub description: String,
+    /// What to type after the name, if it takes anything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+}
+
+/// One entry of `GET /channels/{id}/commands`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ChannelCommand {
+    pub bot: PublicUser,
+    pub command: BotCommand,
+}
+
+/// `POST /channels/{id}/interactions`: use a slash command.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CommandRequest {
+    pub bot_id: Snowflake,
+    pub name: String,
+    #[serde(default)]
+    pub args: String,
+    /// The forum post it was used in, so the bot can answer there.
+    #[serde(default)]
+    pub reply_to: Option<Snowflake>,
+}
+
+/// Sent to a bot when someone uses one of its commands or buttons.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Interaction {
+    pub channel_id: Snowflake,
+    pub user: PublicUser,
+    #[serde(flatten)]
+    pub kind: InteractionKind,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum InteractionKind {
+    Command {
+        name: String,
+        args: String,
+        reply_to: Option<Snowflake>,
+    },
+    Button {
+        message_id: Snowflake,
+        button_id: String,
+    },
 }
 
 /// How many links in one message get a preview.
@@ -752,6 +873,12 @@ impl ForumSettings {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SendMessageRequest {
     pub content: String,
+    /// Bots only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub embeds: Vec<RichEmbed>,
+    /// Bots only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub buttons: Vec<Button>,
     /// Forum tags for a new post (ignored for comments and other channels).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<u32>,
@@ -776,6 +903,12 @@ pub struct SendMessageRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EditMessageRequest {
     pub content: String,
+    /// Bots only. Replaces the embeds; an empty list removes them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embeds: Option<Vec<RichEmbed>>,
+    /// Bots only. Replaces the buttons; an empty list removes them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub buttons: Option<Vec<Button>>,
 }
 
 /// `POST /channels/{id}/ack`: everything up to `message_id` has been read.

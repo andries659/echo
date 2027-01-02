@@ -10,8 +10,10 @@ mod expressions;
 mod gifs;
 mod guilds;
 mod health;
+mod interactions;
 mod media;
 mod notifications;
+mod portal;
 mod posts;
 mod relationships;
 mod reports;
@@ -41,7 +43,9 @@ pub fn router() -> Router<AppState> {
         .merge(gifs::router())
         .merge(search::router())
         .merge(posts::router())
+        .merge(portal::router())
         .merge(bots::router())
+        .merge(interactions::router())
         .merge(reports::router())
         .merge(notifications::router())
         .merge(voice::router())
@@ -53,6 +57,7 @@ pub fn router() -> Router<AppState> {
 /// on everything else doesn't apply to them.
 pub fn upload_router() -> Router<AppState> {
     let images = users::upload_router()
+        .merge(bots::upload_router())
         .merge(guilds::upload_router())
         .merge(expressions::upload_router())
         .layer(DefaultBodyLimit::max(crate::media::MAX_UPLOAD))
